@@ -10,6 +10,11 @@ wire contracts.
 The exact repository identity is `Atom-NeptuneSDR_Firmwave`, published at
 <https://github.com/PhysicistJohn/Atom-NeptuneSDR_Firmwave>.
 
+Start with the living
+[project charter and status ledger](docs/PROJECT_STATUS.md) for the project
+ethos, evidence vocabulary, current capability matrix, explicit gaps, and
+critical path to a physical release.
+
 ## Profiles and outputs
 
 The legacy QEMU bundle combines the locked public P210 kernel/device tree with the

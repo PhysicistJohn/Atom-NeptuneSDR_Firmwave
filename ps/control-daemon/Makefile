@@ -7,7 +7,8 @@ INCLUDES := -Iinclude -I../include -I../../protocol/generated
 ifneq ($(shell uname -s),Linux)
 INCLUDES += -I../kernel/neptune_stream/tests/include
 endif
-COMMON_SOURCES := src/necp.c src/backend_mock.c src/backend_linux.c src/transport.c
+COMMON_SOURCES := src/necp.c src/backend_mock.c src/backend_linux.c src/transport.c \
+	       src/state_publisher.c ../common/neptune_state_snapshot_v1.c
 BUILD_DIR := build
 DAEMON := $(BUILD_DIR)/neptune-control-daemon
 TEST := $(BUILD_DIR)/test-necp
@@ -19,10 +20,10 @@ all: $(DAEMON)
 $(BUILD_DIR):
 	mkdir -p $@
 
-$(DAEMON): $(COMMON_SOURCES) src/main.c include/necp_daemon.h ../include/neptune_pl_registers_v1.h ../include/neptune_stream_uapi.h ../../protocol/generated/neptune_edge_v1.h | $(BUILD_DIR)
+$(DAEMON): $(COMMON_SOURCES) src/main.c include/necp_daemon.h ../include/neptune_pl_registers_v1.h ../include/neptune_stream_uapi.h ../include/neptune_state_snapshot_v1.h ../../protocol/generated/neptune_edge_v1.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(STANDARD) $(INCLUDES) $(COMMON_SOURCES) src/main.c -o $@
 
-$(TEST): $(COMMON_SOURCES) tests/test_necp.c include/necp_daemon.h ../include/neptune_pl_registers_v1.h ../include/neptune_stream_uapi.h ../../protocol/generated/neptune_edge_v1.h | $(BUILD_DIR)
+$(TEST): $(COMMON_SOURCES) tests/test_necp.c include/necp_daemon.h ../include/neptune_pl_registers_v1.h ../include/neptune_stream_uapi.h ../include/neptune_state_snapshot_v1.h ../../protocol/generated/neptune_edge_v1.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARNINGS) $(STANDARD) $(INCLUDES) $(COMMON_SOURCES) tests/test_necp.c -o $@
 
 test: $(TEST) $(DAEMON)

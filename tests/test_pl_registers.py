@@ -19,6 +19,12 @@ class PlRegisterTests(unittest.TestCase):
     def test_schema_and_safety_invariants(self):
         value = MODULE.load_validate()
         by_name = {item["name"]: item for item in value["registers"]}
+        self.assertEqual(value["abi_version"], 0x00010001)
+        self.assertEqual(value["commit_contract"]["timestamp_timebase_hz"], 61_440_000)
+        self.assertEqual(value["commit_contract"]["immediate_timestamp"], "0xffffffffffffffff")
+        self.assertEqual(value["commit_contract"]["late_policy"], "reject-with-sticky-status")
+        self.assertEqual(value["commit_contract"]["missed_target_policy"], "reject-with-sticky-status")
+        self.assertIn("new revision", value["commit_contract"]["boundary_visibility"])
         self.assertEqual(by_name["SAMPLE_COUNT_HI"]["offset"], by_name["SAMPLE_COUNT_LO"]["offset"] + 4)
         self.assertEqual(by_name["TX_PERSISTENT_INHIBIT"]["reset"], 1)
         self.assertEqual(by_name["STREAM0_CONTROL"]["reset"], 0)
@@ -26,6 +32,23 @@ class PlRegisterTests(unittest.TestCase):
             value["register_fields"]["STREAM0_FORMAT"]["SAMPLE_FORMAT"],
             {"lsb": 8, "width": 8},
         )
+        self.assertEqual(by_name["CONFIG_ACTIVATE_LO"]["reset"], 0xFFFFFFFF)
+        self.assertEqual(by_name["CONFIG_ACTIVATE_HI"]["reset"], 0xFFFFFFFF)
+        self.assertEqual(by_name["COEFFICIENT_ACTIVATE_LO"]["reset"], 0xFFFFFFFF)
+        self.assertEqual(by_name["COEFFICIENT_ACTIVATE_HI"]["reset"], 0xFFFFFFFF)
+        self.assertEqual(
+            set(value["register_fields"]["CONFIG_STATUS"]),
+            {
+                "PENDING", "SUCCESS", "REVISION_CONFLICT", "ERROR",
+                "EVENT_PENDING", "LATE", "BUSY", "REVISION_OVERFLOW",
+                "IMMEDIATE_MODE",
+            },
+        )
+        self.assertEqual(
+            by_name["CONFIG_EVENT_ACK"]["access"],
+            by_name["COEFFICIENT_EVENT_ACK"]["access"],
+        )
+        self.assertEqual(by_name["CONFIG_EVENT_ACK"]["access"], "WO")
         register_file = (
             ROOT / "hdl" / "rtl" / "core" / "neptune_register_file.sv"
         ).read_text(encoding="utf-8")

@@ -14,6 +14,8 @@ module tb_neptune_rx_pipeline;
   logic [63:0] counter_set_value = 0;
   logic [31:0] config_revision = 7;
   logic [31:0] calibration_revision = 9;
+  logic [31:0] device_state_revision = 11;
+  logic [31:0] state_flags = 32'h200;
 
   logic [1:0] dc_bypass = 2'b11;
   logic signed [15:0] rx0_dc_i = 0;
@@ -40,6 +42,10 @@ module tb_neptune_rx_pipeline;
   logic resampler_flush = 0;
   logic s8bf_enable = 0;
   logic s8bf_force_block_end = 0;
+  logic [1:0] s8bf_normalization_strategy = 1;
+  logic [2:0] s8bf_headroom_bits = 1;
+  logic [15:0] s8bf_attack_blocks = 0;
+  logic [15:0] s8bf_release_blocks = 0;
 
   logic raw_valid;
   logic raw_ready = 1;
@@ -47,6 +53,7 @@ module tb_neptune_rx_pipeline;
   logic [63:0] raw_timestamp;
   logic [3:0] raw_flags;
   logic [63:0] raw_dropped_samples;
+  logic raw_overflow_event;
 
   logic egress_valid;
   logic egress_ready = 1;
@@ -59,10 +66,14 @@ module tb_neptune_rx_pipeline;
   logic [63:0] correction_clipping_components;
   logic [63:0] egress_source_timestamp;
   logic [31:0] egress_source_fraction_q32;
+  logic [10:0] egress_resampler_phase_numerator;
   logic [31:0] egress_config_revision;
   logic [31:0] egress_calibration_revision;
+  logic [31:0] egress_device_state_revision;
+  logic [31:0] egress_state_flags;
   logic egress_discontinuity;
   logic [63:0] egress_dropped_samples;
+  logic egress_overflow_event;
   logic overflow_sticky;
 
   logic s8bf_valid;
@@ -72,17 +83,29 @@ module tb_neptune_rx_pipeline;
   logic s8bf_block_start;
   logic s8bf_block_end;
   logic signed [5:0] s8bf_reconstruction_exponent;
+  logic [31:0] s8bf_scale_numerator;
+  logic [31:0] s8bf_scale_denominator;
+  logic [1:0] s8bf_applied_strategy;
+  logic [2:0] s8bf_applied_headroom_bits;
   logic [31:0] s8bf_block_sample_count;
   logic [15:0] s8bf_block_peak;
+  logic [31:0] s8bf_block_peak_q16_16;
   logic [63:0] s8bf_block_sum_squares;
+  logic [31:0] s8bf_block_rms_q16_16;
   logic [31:0] s8bf_block_clipping_count;
   logic [63:0] s8bf_source_timestamp;
   logic [31:0] s8bf_source_fraction_q32;
+  logic [10:0] s8bf_resampler_phase_numerator;
   logic s8bf_discontinuity;
   logic [31:0] s8bf_config_revision;
   logic [31:0] s8bf_calibration_revision;
+  logic [31:0] s8bf_device_state_revision;
+  logic [31:0] s8bf_state_flags;
 
   integer fixed_count = 0;
+  integer fixed_discontinuity_count = 0;
+  integer raw_count = 0;
+  integer raw_discontinuity_count = 0;
   integer accepted_count = 0;
   integer s8bf_output_count = 0;
   integer block_count = 0;
@@ -91,16 +114,27 @@ module tb_neptune_rx_pipeline;
   integer expected_peak;
   integer expected_sum;
   integer expected_power;
+  integer expected_rms_q16_16;
+  integer expected_scale_numerator;
+  integer expected_scale_denominator;
+  real expected_rms;
   integer last_fixed_timestamp;
+  logic [63:0] expected_fixed_timestamp;
+  logic [10:0] expected_fixed_phase;
+  logic [12:0] fixed_phase_total;
+  logic track_raw = 0;
   logic track_fixed = 0;
   logic track_s8bf = 0;
   logic signed [15:0] accepted_i [0:255];
   logic signed [15:0] accepted_q [0:255];
   logic [63:0] accepted_timestamp [0:255];
   logic [31:0] accepted_fraction_q32 [0:255];
+  logic [10:0] accepted_phase_numerator [0:255];
   logic accepted_discontinuity [0:255];
   logic [31:0] accepted_config_revision [0:255];
   logic [31:0] accepted_calibration_revision [0:255];
+  logic [31:0] accepted_device_state_revision [0:255];
+  logic [31:0] accepted_state_flags [0:255];
   integer observed_block_count [0:15];
   integer observed_block_revision [0:15];
   integer observed_block_discontinuity [0:15];
@@ -151,18 +185,41 @@ module tb_neptune_rx_pipeline;
   // preceding rising edge has settled. This avoids counting mere presentation
   // of a beat as a completed ready/valid transfer.
   always @(negedge sample_clk) begin
+    if (track_raw && raw_valid && raw_ready) begin
+      raw_count = raw_count + 1;
+      if (raw_flags[0])
+        raw_discontinuity_count = raw_discontinuity_count + 1;
+    end
+
     if (track_fixed && egress_valid && egress_ready) begin
       if (s8bf_enable)
         $fatal(1, "fixed output asserted in S8BF mode");
       if (egress_s16 !== {-16'sd20, 16'sd10})
         $fatal(1, "fixed bypass changed the selected sample");
       if (egress_config_revision !== 7 ||
-          egress_calibration_revision !== 9)
+          egress_calibration_revision !== 9 ||
+          egress_device_state_revision !== 11 ||
+          egress_state_flags !== 32'h200)
         $fatal(1, "fixed metadata revision mismatch");
       if (fixed_count != 0 && egress_source_timestamp <= last_fixed_timestamp)
         $fatal(1, "fixed output timestamps are not strictly increasing");
+      if (fixed_count == 0) begin
+        expected_fixed_timestamp = egress_source_timestamp;
+        expected_fixed_phase = egress_resampler_phase_numerator;
+      end
+      if (egress_source_timestamp !== expected_fixed_timestamp ||
+          egress_resampler_phase_numerator !== expected_fixed_phase ||
+          egress_source_fraction_q32 !==
+            ((expected_fixed_phase * 64'h0000_0001_0000_0000) / 1375))
+        $fatal(1, "fixed output exact resampler state mismatch");
+      fixed_phase_total = expected_fixed_phase + 13'd1536;
+      expected_fixed_timestamp = expected_fixed_timestamp +
+                                 fixed_phase_total / 1375;
+      expected_fixed_phase = fixed_phase_total % 1375;
       last_fixed_timestamp = egress_source_timestamp;
       fixed_count = fixed_count + 1;
+      if (egress_discontinuity)
+        fixed_discontinuity_count = fixed_discontinuity_count + 1;
     end
 
     if (track_s8bf && dut.resampled_valid && dut.s8bf_input_ready &&
@@ -173,12 +230,17 @@ module tb_neptune_rx_pipeline;
       accepted_q[accepted_count] = $signed(dut.resampled_data[31:16]);
       accepted_timestamp[accepted_count] = dut.resampled_timestamp;
       accepted_fraction_q32[accepted_count] = dut.resampled_fraction;
+      accepted_phase_numerator[accepted_count] =
+        dut.resampled_phase_numerator;
       accepted_discontinuity[accepted_count] =
         dut.resampled_discontinuity | dut.metadata_overflow;
       accepted_config_revision[accepted_count] =
         dut.resampled_config_revision;
       accepted_calibration_revision[accepted_count] =
         dut.resampled_calibration_revision;
+      accepted_device_state_revision[accepted_count] =
+        dut.resampled_device_state_revision;
+      accepted_state_flags[accepted_count] = dut.resampled_state_flags;
       accepted_count = accepted_count + 1;
     end
 
@@ -208,7 +270,11 @@ module tb_neptune_rx_pipeline;
           if (accepted_config_revision[s8bf_output_count + index] !==
                 s8bf_config_revision ||
               accepted_calibration_revision[s8bf_output_count + index] !==
-                s8bf_calibration_revision)
+                s8bf_calibration_revision ||
+              accepted_device_state_revision[s8bf_output_count + index] !==
+                s8bf_device_state_revision ||
+              (accepted_state_flags[s8bf_output_count + index] &
+               ~s8bf_state_flags) != 0)
             $fatal(1, "mixed revision in S8BF block");
           if (abs16(accepted_i[s8bf_output_count + index]) > expected_peak)
             expected_peak = abs16(accepted_i[s8bf_output_count + index]);
@@ -220,11 +286,29 @@ module tb_neptune_rx_pipeline;
             $signed(accepted_q[s8bf_output_count + index]) *
             $signed(accepted_q[s8bf_output_count + index]);
         end
+        expected_rms = $sqrt((1.0 * expected_sum) /
+                             s8bf_block_sample_count);
+        expected_rms_q16_16 = $rtoi(expected_rms * 65536.0);
+        if (expected_power >= 0) begin
+          expected_scale_numerator = 1 << expected_power;
+          expected_scale_denominator = 1;
+        end else begin
+          expected_scale_numerator = 1;
+          expected_scale_denominator = 1 << -expected_power;
+        end
         if (s8bf_source_timestamp !== accepted_timestamp[s8bf_output_count] ||
             s8bf_source_fraction_q32 !==
               accepted_fraction_q32[s8bf_output_count] ||
+            s8bf_resampler_phase_numerator !==
+              accepted_phase_numerator[s8bf_output_count] ||
             s8bf_block_peak !== expected_peak ||
+            s8bf_block_peak_q16_16 !== (expected_peak << 16) ||
             s8bf_block_sum_squares !== expected_sum ||
+            s8bf_block_rms_q16_16 !== expected_rms_q16_16 ||
+            s8bf_scale_numerator !== expected_scale_numerator ||
+            s8bf_scale_denominator !== expected_scale_denominator ||
+            s8bf_applied_strategy !== 1 ||
+            s8bf_applied_headroom_bits !== 1 ||
             s8bf_block_clipping_count !== 0)
           $fatal(1, "S8BF block metadata mismatch");
         expected_sum = 0;
@@ -271,7 +355,7 @@ module tb_neptune_rx_pipeline;
   task automatic drive_one_and_drain;
     begin
       drive_samples(1);
-      repeat (5) @(posedge sample_clk);
+      wait_pipeline_empty();
     end
   endtask
 
@@ -280,6 +364,9 @@ module tb_neptune_rx_pipeline;
     begin
       timeout = 0;
       while ((dut.proc_valid ||
+              dut.correction_pipeline.stage0_valid ||
+              dut.correction_pipeline.stage1_valid ||
+              dut.corr_valid ||
               dut.egress_resampler.stage1_valid ||
               dut.resampled_valid) && timeout < 100) begin
         @(posedge sample_clk);
@@ -297,6 +384,11 @@ module tb_neptune_rx_pipeline;
       timeout = 0;
       while (accepted_count < target && timeout < 100) begin
         drive_one_and_drain();
+        // The scoreboard samples completed handshakes on the falling edge.
+        // Wait through that monitor region before deciding whether another
+        // source sample is required, independent of pipeline latency.
+        @(negedge sample_clk);
+        #1;
         timeout = timeout + 1;
       end
       if (accepted_count != target)
@@ -306,8 +398,47 @@ module tb_neptune_rx_pipeline;
   endtask
 
   initial begin
+    // The two non-backpressurable ingress branches account loss independently.
+    // An unused raw tap may overflow without changing the healthy fixed-rate
+    // stream or flushing its resampler.
+    raw_ready = 0;
+    egress_ready = 1;
+    s8bf_enable = 0;
+    reset_pipeline();
+    drive_samples(24);
+    wait_pipeline_empty();
+    fixed_count = 0;
+    fixed_discontinuity_count = 0;
+    last_fixed_timestamp = -1;
+    track_fixed = 1;
+    drive_samples(1536);
+    wait_pipeline_empty();
+    track_fixed = 0;
+    if (fixed_count != 1375 || fixed_discontinuity_count != 0 ||
+        egress_dropped_samples != 0 || raw_dropped_samples == 0)
+      $fatal(1, "raw backpressure contaminated processed output");
+
+    // The reciprocal case is equally important: processed-path congestion may
+    // drop only processed samples while the raw tap remains continuous.
+    raw_ready = 1;
+    egress_ready = 1;
+    reset_pipeline();
+    drive_samples(24);
+    wait_pipeline_empty();
+    egress_ready = 0;
+    raw_count = 0;
+    raw_discontinuity_count = 0;
+    track_raw = 1;
+    drive_samples(32);
+    repeat (3) @(negedge sample_clk);
+    track_raw = 0;
+    if (raw_count != 32 || raw_discontinuity_count != 0 ||
+        raw_dropped_samples != 0 || egress_dropped_samples == 0)
+      $fatal(1, "processed backpressure contaminated raw output");
+
     // Fixed-format path: warm through reset discontinuity, then prove that a
     // complete 1536-input phase produces exactly 1375 continuous outputs.
+    egress_ready = 1;
     s8bf_enable = 0;
     egress_ready = 1;
     reset_pipeline();
@@ -336,7 +467,9 @@ module tb_neptune_rx_pipeline;
       if (!egress_valid || s8bf_valid ||
           egress_s16 !== {-16'sd20, 16'sd10} ||
           egress_config_revision !== 7 ||
-          egress_calibration_revision !== 9)
+          egress_calibration_revision !== 9 ||
+          egress_device_state_revision !== 11 ||
+          egress_state_flags !== 32'h200)
         $fatal(1, "fixed output was not stable under backpressure");
     end
     s8bf_enable = 1;
@@ -357,6 +490,8 @@ module tb_neptune_rx_pipeline;
     s8bf_ready = 1;
     config_revision = 7;
     calibration_revision = 9;
+    device_state_revision = 11;
+    state_flags = 32'h200;
     reset_pipeline();
     accepted_count = 0;
     s8bf_output_count = 0;
@@ -367,6 +502,8 @@ module tb_neptune_rx_pipeline;
     feed_until_accepted(2);
     config_revision = 8;
     calibration_revision = 10;
+    device_state_revision = 12;
+    state_flags = 32'h400;
     force dut.resampled_fraction = 32'h10203040;
     s8bf_ready = 0;
     feed_until_accepted(3);
@@ -376,9 +513,16 @@ module tb_neptune_rx_pipeline;
       if (!s8bf_valid || !s8bf_block_start ||
           s8bf_block_sample_count !== 2 || s8bf_config_revision !== 7 ||
           s8bf_calibration_revision !== 9 ||
+          s8bf_device_state_revision !== 11 ||
+          s8bf_state_flags !== 32'h200 ||
           s8bf_source_fraction_q32 !== 32'h89abcdef ||
           !s8bf_discontinuity)
-        $fatal(1, "S8BF output was not stable under backpressure");
+        $fatal(1, "S8BF output was not stable under backpressure: valid=%0b start=%0b count=%0d cfg=%0d cal=%0d fraction=%h discontinuity=%0b accepted_cfg=%0d,%0d,%0d",
+               s8bf_valid, s8bf_block_start, s8bf_block_sample_count,
+               s8bf_config_revision, s8bf_calibration_revision,
+               s8bf_source_fraction_q32, s8bf_discontinuity,
+               accepted_config_revision[0], accepted_config_revision[1],
+               accepted_config_revision[2]);
     end
     // Change ready just after an active edge so the monitor observes the same
     // first transfer as the DUT; avoid a testbench/DUT scheduling race.
@@ -397,18 +541,19 @@ module tb_neptune_rx_pipeline;
     feed_until_accepted(7);
     s8bf_ready = 0;
     s8bf_enable = 0;
-    wait (!dut.s8bf_mode_active);
     wait (s8bf_valid);
     repeat (3) begin
       @(negedge sample_clk);
-      if (!s8bf_valid || !s8bf_block_start || !s8bf_block_end ||
+      if (!dut.s8bf_mode_active || egress_valid || !s8bf_valid ||
+          !s8bf_block_start || !s8bf_block_end ||
           s8bf_block_sample_count !== 1 || s8bf_config_revision !== 8 ||
           s8bf_source_fraction_q32 !== 32'h10203040 ||
           s8bf_discontinuity)
-        $fatal(1, "partial S8BF block did not flush on mode disable");
+        $fatal(1, "partial S8BF block was not isolated during mode drain");
     end
     @(posedge sample_clk); #1; s8bf_ready = 1;
     wait (s8bf_output_count == 7);
+    wait (!dut.s8bf_mode_active);
     if (block_count != 3 || observed_block_count[2] != 1 ||
         observed_block_revision[2] != 8 ||
         observed_block_discontinuity[2] != 0)

@@ -233,6 +233,31 @@ class EdgeBindingTests(unittest.TestCase):
                 **common,
             )
         )
+        centered_stft = EDGE.pack_data_extension(
+            "STFT_METADATA",
+            fft_size=4,
+            hop_size=2,
+            frame_count=2,
+            bin_count=2,
+            timestamp_reference=EDGE.TimestampReference.CENTER_SAMPLE,
+            window=EDGE.WindowKind.HANN,
+            encoding=EDGE.ProductEncoding.LOG_POWER_I16_Q8_8,
+            stage_shift=2,
+            output_rate_hz=61_440_000,
+            first_frame_timestamp=timestamp,
+            overflow_count=0,
+            reserved=0,
+        )
+        with self.assertRaisesRegex(EDGE.ProtocolError, "STFT payload"):
+            EDGE.pack_data_packet(
+                packet_type=EDGE.PacketType.STFT,
+                sample_format=EDGE.SampleFormat.NONE,
+                sample_count=6,
+                channel_mask=1,
+                extensions=(rf_state(), centered_stft),
+                payload=b"\0" * 8,
+                **common,
+            )
 
         detector = EDGE.pack_data_extension(
             "DETECTOR_EVENT",
@@ -317,8 +342,11 @@ class EdgeBindingTests(unittest.TestCase):
             trigger_timestamp=timestamp,
             first_timestamp=timestamp,
             pre_trigger_samples=0,
-            post_trigger_samples=1,
+            post_trigger_samples=0,
             capture_flags=0,
+        )
+        trigger_common = dict(
+            common, flags=EDGE.DataFlag.METADATA_COMPLETE | EDGE.DataFlag.END_OF_BURST
         )
         EDGE.unpack_data_packet(
             EDGE.pack_data_packet(
@@ -328,7 +356,7 @@ class EdgeBindingTests(unittest.TestCase):
                 channel_mask=1,
                 extensions=(rf_state(), trigger),
                 payload=EDGE.pack_iq_samples(EDGE.SampleFormat.S16, ((1, -1),)),
-                **common,
+                **trigger_common,
             )
         )
 
@@ -364,6 +392,111 @@ class EdgeBindingTests(unittest.TestCase):
                 **common,
             )
         )
+
+    def test_trigger_capture_partition_geometry_is_fail_closed(self):
+        first = 10_000
+
+        def rf_state(rate=61_440_000):
+            return EDGE.pack_data_extension(
+                "RF_STATE",
+                center_frequency_hz=915_000_000,
+                sample_rate_hz=rate,
+                rf_bandwidth_hz=50_000_000,
+                rx1_gain_mdb=20_000,
+                rx2_gain_mdb=20_000,
+                digital_gain_q16_16=65_536,
+                temperature_mc=40_000,
+                rx1_gain_mode=0,
+                rx2_gain_mode=0,
+                pll_lock_mask=3,
+                channel_mask=1,
+                device_flags=0,
+            )
+
+        def packet(*, first_timestamp=first, trigger_timestamp=None,
+                   sample_timestamp=None, sample_count=2, segment_index=0,
+                   segment_count=3, pre_trigger_samples=2,
+                   post_trigger_samples=2, rate=61_440_000,
+                   end_of_burst=False):
+            if trigger_timestamp is None:
+                trigger_timestamp = first_timestamp + pre_trigger_samples
+            if sample_timestamp is None:
+                sample_timestamp = first_timestamp
+            trigger = EDGE.pack_data_extension(
+                "TRIGGER_CAPTURE",
+                capture_id=9,
+                segment_index=segment_index,
+                segment_count=segment_count,
+                trigger_source=EDGE.TriggerSource.SOFTWARE,
+                capture_format=EDGE.SampleFormat.S16,
+                capture_channel_mask=1,
+                trigger_timestamp=trigger_timestamp,
+                first_timestamp=first_timestamp,
+                pre_trigger_samples=pre_trigger_samples,
+                post_trigger_samples=post_trigger_samples,
+                capture_flags=0,
+            )
+            flags = EDGE.DataFlag.METADATA_COMPLETE
+            if end_of_burst:
+                flags |= EDGE.DataFlag.END_OF_BURST
+            return EDGE.pack_data_packet(
+                packet_type=EDGE.PacketType.TRIGGERED_CAPTURE,
+                sample_format=EDGE.SampleFormat.S16,
+                flags=flags,
+                stream_id=7,
+                sequence_number=9,
+                sample_timestamp=sample_timestamp,
+                sample_count=sample_count,
+                channel_mask=1,
+                configuration_revision=1,
+                calibration_revision=0,
+                discontinuity_revision=0,
+                device_state_revision=1,
+                extensions=(rf_state(rate), trigger),
+                payload=EDGE.pack_iq_samples(
+                    EDGE.SampleFormat.S16, ((1, -1),) * sample_count
+                ),
+            )
+
+        self.assertEqual(
+            EDGE.unpack_data_packet(packet())["header"]["sample_timestamp"], first
+        )
+        final = EDGE.unpack_data_packet(
+            packet(sample_timestamp=first + 3, sample_count=2,
+                   segment_index=2, end_of_burst=True)
+        )
+        self.assertTrue(final["header"]["flags"] & EDGE.DataFlag.END_OF_BURST)
+        EDGE.unpack_data_packet(
+            packet(pre_trigger_samples=0xFFFFFFFE, post_trigger_samples=0)
+        )
+        EDGE.unpack_data_packet(
+            packet(first_timestamp=EDGE.UINT64_MAX - 4,
+                   sample_timestamp=EDGE.UINT64_MAX - 4)
+        )
+
+        bad_cases = (
+            dict(pre_trigger_samples=0xFFFFFFFF, post_trigger_samples=0),
+            dict(first_timestamp=EDGE.UINT64_MAX - 3,
+                 sample_timestamp=EDGE.UINT64_MAX - 3),
+            dict(trigger_timestamp=first + 1),
+            dict(segment_index=1),
+            dict(sample_timestamp=first + 1),
+            dict(segment_count=6),
+            dict(segment_count=5),
+            dict(sample_timestamp=first + 4, sample_count=2,
+                 segment_index=2, end_of_burst=True),
+            dict(sample_timestamp=first + 3, sample_count=1,
+                 segment_index=2, end_of_burst=True),
+            dict(sample_timestamp=first + 2, sample_count=3, segment_index=1),
+            dict(sample_timestamp=first + 3, sample_count=2, segment_index=2),
+            dict(end_of_burst=True),
+        )
+        for values in bad_cases:
+            with self.subTest(values=values):
+                with self.assertRaises(EDGE.ProtocolError):
+                    packet(**values)
+        with self.assertRaisesRegex(EDGE.ProtocolError, "native 61.44 MSPS"):
+            packet(rate=55_000_000)
 
     def test_chunk_items_are_bounded_crc_checked_and_zero_padded(self):
         chunk = b"calibration"

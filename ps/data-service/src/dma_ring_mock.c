@@ -45,6 +45,16 @@ static int mock_configure(nds_dma_ring *ring, uint32_t stream_id,
     if (state->started) {
         return -EBUSY;
     }
+    if (packet_type == NEPTUNE_EDGE_PACKET_TYPE_FFT ||
+        packet_type == NEPTUNE_EDGE_PACKET_TYPE_STFT ||
+        packet_type == NEPTUNE_EDGE_PACKET_TYPE_DETECTOR_EVENT ||
+        packet_type == NEPTUNE_EDGE_PACKET_TYPE_TRIGGERED_CAPTURE ||
+        packet_type == NEPTUNE_EDGE_PACKET_TYPE_DUAL_CHANNEL_PRODUCT) {
+        /* Mirror the current Linux transport boundary. Product builders are
+         * tested by injecting the separately versioned typed record directly;
+         * this v1 ring API has no place to transport it. */
+        return -ENOTSUP;
+    }
     if (stream_id == 0U || packet_type < NEPTUNE_EDGE_PACKET_TYPE_RAW_IQ ||
         packet_type > NEPTUNE_EDGE_PACKET_TYPE_NORMALIZED_IQ ||
         channel_mask == 0U || channel_mask > 3U ||
@@ -220,7 +230,8 @@ int nds_mock_ring_push(nds_dma_ring *ring, const nds_dma_block *metadata,
         metadata->packet_type != state->packet_type ||
         metadata->channel_mask != state->channel_mask ||
         metadata->sample_format != state->sample_format ||
-        metadata->sample_count != state->samples_per_slot ||
+        metadata->sample_count == 0U ||
+        metadata->sample_count > state->samples_per_slot ||
         metadata->payload_bytes != payload_bytes) {
         return -EINVAL;
     }

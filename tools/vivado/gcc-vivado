@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# XSim 2023.2 invokes absolute /usr/bin/gcc with x86-64 flags. In the ARM VZ
+# worker, route that invocation to Ubuntu's native cross compiler so the
+# generated simulator object is x86-64 and can run through Rosetta.
+exec /usr/bin/x86_64-linux-gnu-gcc "$@"

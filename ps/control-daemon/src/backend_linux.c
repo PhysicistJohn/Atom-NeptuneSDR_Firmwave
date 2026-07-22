@@ -156,6 +156,9 @@ static int read_unsigned(const linux_state *state, const char *name,
     if (result != 0) {
         return result;
     }
+    if (text[0] == '-') {
+        return -EINVAL;
+    }
     errno = 0;
     parsed = strtoull(text, &end, 0);
     if (errno != 0 || end == text || *end != '\0') {

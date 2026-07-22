@@ -1,6 +1,6 @@
 {
   "control_spec_sha256": "730622eefad05bb2b4937b6c1b30d71b48d0be1d3c838b8c37bd6aa243ae839e",
-  "data_spec_sha256": "78a56d6567a95b2cb5fe471803d9cfe287ade65b38c404b60a8910b6fcf7cb7c",
+  "data_spec_sha256": "0a0dd7307f310261f0e0e06361a86b913671705ce4227bcf79293fd2d0f86344",
   "generator": "scripts/generate_protocol.py",
   "schema": "neptunesdr.edge.golden-vectors/v1",
   "vectors": [

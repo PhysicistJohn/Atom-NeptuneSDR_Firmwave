@@ -116,8 +116,16 @@ class HostDaemonIntegrationTests(unittest.TestCase):
         self.assertTrue(daemon.is_file(), "control daemon must be built before host tests")
         with tempfile.TemporaryDirectory() as temporary:
             socket_path = Path(temporary) / "control.sock"
+            snapshot_path = Path(temporary) / "state.snapshot"
             process = subprocess.Popen(
-                [str(daemon), "--mock", "--unix", str(socket_path)],
+                [
+                    str(daemon),
+                    "--mock",
+                    "--state-snapshot",
+                    str(snapshot_path),
+                    "--unix",
+                    str(socket_path),
+                ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -178,6 +186,7 @@ class HostDaemonIntegrationTests(unittest.TestCase):
                 health = health_items[0]
                 self.assertEqual(health["uptime_ns"], 1_000_000_000)
                 self.assertEqual(health["pll_lock_mask"], 3)
+                self.assertEqual(snapshot_path.stat().st_size, 160)
             finally:
                 process.terminate()
                 try:
@@ -193,8 +202,16 @@ class HostDaemonIntegrationTests(unittest.TestCase):
         self.assertTrue(daemon.is_file(), "control daemon must be built before host tests")
         with tempfile.TemporaryDirectory() as temporary:
             socket_path = Path(temporary) / "control.sock"
+            snapshot_path = Path(temporary) / "state.snapshot"
             process = subprocess.Popen(
-                [str(daemon), "--mock", "--unix", str(socket_path)],
+                [
+                    str(daemon),
+                    "--mock",
+                    "--state-snapshot",
+                    str(snapshot_path),
+                    "--unix",
+                    str(socket_path),
+                ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,

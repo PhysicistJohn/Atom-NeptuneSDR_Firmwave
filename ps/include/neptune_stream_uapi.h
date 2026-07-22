@@ -54,7 +54,12 @@ enum neptune_stream_sample_format {
 	/* Value 5 is reserved for a future versioned ABI; v1 rejects it. */
 };
 
-/* These values intentionally match the locked Neptune Edge v1 wire enum. */
+/* These values intentionally match the locked Neptune Edge v1 wire enum.
+ * GET_ABI.supported_packet_types remains authoritative. In ABI v1.0 the
+ * completion has no product-specific metadata record, so enumerating a
+ * derived type here does not advertise it and reserved words must not be used
+ * to smuggle its metadata. See neptune_product_record_v1.h for the independent
+ * producer-to-packetizer seam. */
 enum neptune_stream_packet_type {
 	NEPTUNE_STREAM_PACKET_NONE = 0,
 	NEPTUNE_STREAM_PACKET_RAW_IQ = 1,
@@ -127,6 +132,8 @@ struct neptune_stream_abi_info {
 /*
  * CONFIGURE is valid only while stopped. flags and reserved fields are zero.
  * packet_type and sample_format retain their exact Edge-v1 numeric identities.
+ * samples_per_slot is the maximum logical sample count and fixed DMA descriptor
+ * capacity; a valid completion may contain any nonzero count up to that limit.
  */
 struct neptune_stream_config {
 	__u32 struct_size;

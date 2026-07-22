@@ -1,0 +1,94 @@
+# Fast Apple-Silicon accelerator for AMD's x86-64 userspace tools.
+# This is not a release-validation worker; use native x86-64 or the QEMU
+# definition for the final reproducibility check.
+minimumLimaVersion: 2.2.0
+vmType: vz
+arch: aarch64
+plain: false
+cpus: 8
+memory: 12GiB
+disk: 120GiB
+mountType: virtiofs
+
+vmOpts:
+  vz:
+    rosetta:
+      enabled: true
+      binfmt: true
+
+video:
+  display: none
+
+images:
+  - location: https://cloud-images.ubuntu.com/releases/jammy/release-20260705/ubuntu-22.04-server-cloudimg-arm64.img
+    arch: aarch64
+    digest: sha256:9c2ddc65079f9a285ca7c9efabdee6d58ff7dd2b08a130114426d2020506db7a
+
+containerd:
+  system: false
+  user: false
+
+mounts: []
+
+provision:
+  - mode: system
+    script: |
+      #!/usr/bin/env bash
+      set -euxo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      sed -i -E \
+        's|^deb (http://ports.ubuntu.com/ubuntu-ports)|deb [arch=arm64] \1|' \
+        /etc/apt/sources.list
+      printf '%s\n' \
+        'deb [arch=amd64] https://mirrors.edge.kernel.org/ubuntu jammy main restricted universe multiverse' \
+        'deb [arch=amd64] https://mirrors.edge.kernel.org/ubuntu jammy-updates main restricted universe multiverse' \
+        'deb [arch=amd64] https://mirrors.edge.kernel.org/ubuntu jammy-backports main restricted universe multiverse' \
+        'deb [arch=amd64] https://mirrors.edge.kernel.org/ubuntu jammy-security main restricted universe multiverse' \
+        > /etc/apt/sources.list.d/amd64.list
+      dpkg --add-architecture amd64
+      apt-get update
+      apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        curl \
+        dbus-x11 \
+        file \
+        g++-x86-64-linux-gnu \
+        gcc-x86-64-linux-gnu \
+        git \
+        libc6:amd64 \
+        libcrypt1:amd64 \
+        libfontconfig1:amd64 \
+        libfreetype6:amd64 \
+        libgcc-s1:amd64 \
+        libglib2.0-0:amd64 \
+        libncurses5:amd64 \
+        libnuma1:amd64 \
+        libstdc++6:amd64 \
+        libtinfo5:amd64 \
+        libx11-6:amd64 \
+        libxext6:amd64 \
+        libxi6:amd64 \
+        libxrender1:amd64 \
+        libxtst6:amd64 \
+        make \
+        python3 \
+        python3-venv \
+        rsync \
+        tcl \
+        unzip \
+        util-linux \
+        x11-utils \
+        xz-utils \
+        xvfb \
+        zip \
+        zlib1g:amd64
+      install -d -m 0755 /opt/amd /opt/neptune-build /opt/neptune-tool-cache
+      printf '%s\n' \
+        'vivado-worker-schema=neptune.vivado-worker/v1' \
+        'ubuntu=22.04' \
+        'architecture=aarch64' \
+        'x86-translation=apple-rosetta' \
+        'release-validation=false' \
+        'vivado-required=2023.2' \
+        > /etc/neptune-vivado-worker

@@ -9,6 +9,8 @@ module tb_neptune_rx_ingress;
   logic [3:0] channel_mask = 1;
   logic [31:0] config_revision = 7;
   logic [31:0] calibration_revision = 9;
+  logic [31:0] device_state_revision = 11;
+  logic [31:0] state_flags = 32'h200;
   logic [63:0] sample_data = 0;
   logic stream_valid;
   logic stream_ready = 0;
@@ -16,6 +18,8 @@ module tb_neptune_rx_ingress;
   logic [63:0] stream_timestamp;
   logic [31:0] stream_config_revision;
   logic [31:0] stream_calibration_revision;
+  logic [31:0] stream_device_state_revision;
+  logic [31:0] stream_state_flags;
   logic [3:0] stream_channel_mask;
   logic [3:0] stream_flags;
   logic overflow_sticky;
@@ -37,7 +41,9 @@ module tb_neptune_rx_ingress;
     repeat (2) @(posedge clk);
     @(negedge clk); rst_n = 1;
     push(64'h1111, 64'd10);
-    if (!stream_valid || stream_data !== 64'h1111 || !stream_flags[0])
+    if (!stream_valid || stream_data !== 64'h1111 || !stream_flags[0] ||
+        stream_device_state_revision !== 11 ||
+        stream_state_flags !== 32'h200)
       $fatal(1, "first raw sample was not retained and marked");
     push(64'h2222, 64'd11);
     if (!overflow_sticky || dropped_samples !== 64'd1)

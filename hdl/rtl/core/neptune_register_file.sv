@@ -22,6 +22,11 @@ module neptune_register_file (
   input  logic [31:0] active_config_revision,
   input  logic [31:0] active_calibration_revision,
   input  logic [31:0] config_status,
+  input  logic        config_event_valid,
+  input  logic [31:0] config_event_previous_revision,
+  input  logic [31:0] config_event_new_revision,
+  input  logic [63:0] config_event_activation_timestamp,
+  input  logic [63:0] config_event_changed_fields,
   input  logic [31:0] stream_status,
   input  logic [63:0] stream_sequence,
   input  logic [63:0] stream_dropped,
@@ -30,6 +35,10 @@ module neptune_register_file (
   input  logic [31:0] dma_descriptor_starvations,
   input  logic [63:0] dma_completed_blocks,
   input  logic [31:0] coefficient_status,
+  input  logic        coefficient_event_valid,
+  input  logic [31:0] coefficient_event_previous_revision,
+  input  logic [31:0] coefficient_event_new_revision,
+  input  logic [63:0] coefficient_event_activation_timestamp,
   input  logic [63:0] trigger_timestamp,
   input  logic [31:0] trigger_status,
   input  logic [63:0] detector_events,
@@ -42,7 +51,10 @@ module neptune_register_file (
   output logic [31:0] config_shadow_control,
   output logic [31:0] config_expected_revision,
   output logic [63:0] config_activation_timestamp,
+  output logic [63:0] config_changed_fields,
   output logic        config_commit_pulse,
+  output logic        config_status_clear_pulse,
+  output logic        config_event_ack_pulse,
   output logic [31:0] stream_id,
   output logic [31:0] stream_control,
   output logic [31:0] stream_format,
@@ -53,6 +65,10 @@ module neptune_register_file (
   output logic [31:0] coefficient_q,
   output logic        coefficient_write_pulse,
   output logic        coefficient_commit_pulse,
+  output logic [31:0] coefficient_expected_revision,
+  output logic [63:0] coefficient_activation_timestamp,
+  output logic        coefficient_status_clear_pulse,
+  output logic        coefficient_event_ack_pulse,
   output logic [31:0] trigger_control,
   output logic [31:0] trigger_ring_samples,
   output logic [31:0] trigger_pre_samples,
@@ -107,6 +123,15 @@ module neptune_register_file (
       REG_CONFIG_ACTIVATE_LO:            read_data = config_activation_timestamp[31:0];
       REG_CONFIG_ACTIVATE_HI:            read_data = config_activation_timestamp[63:32];
       REG_CONFIG_STATUS:                 read_data = config_status;
+      REG_CONFIG_CHANGED_FIELDS_LO:      read_data = config_changed_fields[31:0];
+      REG_CONFIG_CHANGED_FIELDS_HI:      read_data = config_changed_fields[63:32];
+      REG_CONFIG_EVENT_STATUS:           read_data = {31'd0, config_event_valid};
+      REG_CONFIG_EVENT_PREVIOUS_REVISION: read_data = config_event_previous_revision;
+      REG_CONFIG_EVENT_NEW_REVISION:     read_data = config_event_new_revision;
+      REG_CONFIG_EVENT_ACTIVATE_LO:      read_data = config_event_activation_timestamp[31:0];
+      REG_CONFIG_EVENT_ACTIVATE_HI:      read_data = config_event_activation_timestamp[63:32];
+      REG_CONFIG_EVENT_CHANGED_FIELDS_LO: read_data = config_event_changed_fields[31:0];
+      REG_CONFIG_EVENT_CHANGED_FIELDS_HI: read_data = config_event_changed_fields[63:32];
       REG_STREAM0_CONTROL:               read_data = stream_control;
       REG_STREAM0_STATUS:                read_data = stream_status;
       REG_STREAM0_FORMAT:                read_data = stream_format;
@@ -125,6 +150,14 @@ module neptune_register_file (
       REG_COEFFICIENT_I:                  read_data = coefficient_i;
       REG_COEFFICIENT_Q:                  read_data = coefficient_q;
       REG_COEFFICIENT_STATUS:             read_data = coefficient_status;
+      REG_COEFFICIENT_EXPECTED_REVISION:  read_data = coefficient_expected_revision;
+      REG_COEFFICIENT_ACTIVATE_LO:        read_data = coefficient_activation_timestamp[31:0];
+      REG_COEFFICIENT_ACTIVATE_HI:        read_data = coefficient_activation_timestamp[63:32];
+      REG_COEFFICIENT_EVENT_STATUS:       read_data = {31'd0, coefficient_event_valid};
+      REG_COEFFICIENT_EVENT_PREVIOUS_REVISION: read_data = coefficient_event_previous_revision;
+      REG_COEFFICIENT_EVENT_NEW_REVISION: read_data = coefficient_event_new_revision;
+      REG_COEFFICIENT_EVENT_ACTIVATE_LO:  read_data = coefficient_event_activation_timestamp[31:0];
+      REG_COEFFICIENT_EVENT_ACTIVATE_HI:  read_data = coefficient_event_activation_timestamp[63:32];
       REG_TRIGGER_CONTROL:                read_data = trigger_control;
       REG_TRIGGER_RING_SAMPLES:           read_data = trigger_ring_samples;
       REG_TRIGGER_PRE_SAMPLES:            read_data = trigger_pre_samples;
@@ -153,7 +186,10 @@ module neptune_register_file (
       config_shadow_control       <= 32'd0;
       config_expected_revision    <= 32'd0;
       config_activation_timestamp <= 64'hffff_ffff_ffff_ffff;
+      config_changed_fields       <= 64'd0;
       config_commit_pulse         <= 1'b0;
+      config_status_clear_pulse   <= 1'b0;
+      config_event_ack_pulse      <= 1'b0;
       stream_id                    <= 32'd0;
       stream_control              <= 32'd0;
       stream_format               <= 32'd0;
@@ -164,6 +200,10 @@ module neptune_register_file (
       coefficient_q               <= 32'd0;
       coefficient_write_pulse     <= 1'b0;
       coefficient_commit_pulse    <= 1'b0;
+      coefficient_expected_revision <= 32'd0;
+      coefficient_activation_timestamp <= 64'hffff_ffff_ffff_ffff;
+      coefficient_status_clear_pulse <= 1'b0;
+      coefficient_event_ack_pulse <= 1'b0;
       trigger_control             <= 32'd0;
       trigger_ring_samples        <= 32'd0;
       trigger_pre_samples         <= 32'd0;
@@ -180,9 +220,13 @@ module neptune_register_file (
     end else begin
       sample_set_pulse      <= 1'b0;
       config_commit_pulse   <= 1'b0;
+      config_status_clear_pulse <= 1'b0;
+      config_event_ack_pulse <= 1'b0;
       dma_counter_reset_pulse  <= 1'b0;
       coefficient_write_pulse  <= 1'b0;
       coefficient_commit_pulse <= 1'b0;
+      coefficient_status_clear_pulse <= 1'b0;
+      coefficient_event_ack_pulse <= 1'b0;
       tx_arm_response_pulse <= 1'b0;
       tx_disarm_pulse       <= 1'b0;
       write_error           <= 1'b0;
@@ -212,8 +256,18 @@ module neptune_register_file (
             config_activation_timestamp[31:0] <= merge_strobes(config_activation_timestamp[31:0], write_data, write_strobe);
           REG_CONFIG_ACTIVATE_HI:
             config_activation_timestamp[63:32] <= merge_strobes(config_activation_timestamp[63:32], write_data, write_strobe);
+          REG_CONFIG_CHANGED_FIELDS_LO:
+            config_changed_fields[31:0] <= merge_strobes(config_changed_fields[31:0], write_data, write_strobe);
+          REG_CONFIG_CHANGED_FIELDS_HI:
+            config_changed_fields[63:32] <= merge_strobes(config_changed_fields[63:32], write_data, write_strobe);
           REG_CONFIG_COMMIT:
             if (&write_strobe) config_commit_pulse <= write_data[0];
+            else write_error <= 1'b1;
+          REG_CONFIG_STATUS_CLEAR:
+            if (&write_strobe) config_status_clear_pulse <= write_data[0];
+            else write_error <= 1'b1;
+          REG_CONFIG_EVENT_ACK:
+            if (&write_strobe) config_event_ack_pulse <= write_data[0];
             else write_error <= 1'b1;
           REG_STREAM0_ID:
             stream_id <= merge_strobes(stream_id, write_data, write_strobe);
@@ -237,6 +291,18 @@ module neptune_register_file (
             else write_error <= 1'b1;
           REG_COEFFICIENT_COMMIT:
             if (&write_strobe) coefficient_commit_pulse <= write_data[0];
+            else write_error <= 1'b1;
+          REG_COEFFICIENT_EXPECTED_REVISION:
+            coefficient_expected_revision <= merge_strobes(coefficient_expected_revision, write_data, write_strobe);
+          REG_COEFFICIENT_ACTIVATE_LO:
+            coefficient_activation_timestamp[31:0] <= merge_strobes(coefficient_activation_timestamp[31:0], write_data, write_strobe);
+          REG_COEFFICIENT_ACTIVATE_HI:
+            coefficient_activation_timestamp[63:32] <= merge_strobes(coefficient_activation_timestamp[63:32], write_data, write_strobe);
+          REG_COEFFICIENT_STATUS_CLEAR:
+            if (&write_strobe) coefficient_status_clear_pulse <= write_data[0];
+            else write_error <= 1'b1;
+          REG_COEFFICIENT_EVENT_ACK:
+            if (&write_strobe) coefficient_event_ack_pulse <= write_data[0];
             else write_error <= 1'b1;
           REG_TRIGGER_CONTROL:
             trigger_control <= merge_strobes(trigger_control, write_data, write_strobe);

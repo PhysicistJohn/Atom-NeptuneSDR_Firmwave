@@ -4,7 +4,7 @@
 from enum import IntEnum, IntFlag
 import struct
 
-DATA_SPEC_SHA256 = '78a56d6567a95b2cb5fe471803d9cfe287ade65b38c404b60a8910b6fcf7cb7c'
+DATA_SPEC_SHA256 = '0a0dd7307f310261f0e0e06361a86b913671705ce4227bcf79293fd2d0f86344'
 CONTROL_SPEC_SHA256 = '730622eefad05bb2b4937b6c1b30d71b48d0be1d3c838b8c37bd6aa243ae839e'
 DATA_MAGIC = b"NEDP"
 CONTROL_MAGIC = b"NECP"
@@ -562,6 +562,9 @@ def unpack_data_packet(packet):
     if (header["packet_type"] == int(PacketType.NORMALIZED_IQ) and
             rf_state["values"]["sample_rate_hz"] != EGRESS_SAMPLE_RATE_HZ):
         raise ProtocolError("NORMALIZED_IQ must use the canonical 55 MSPS egress rate")
+    if (header["packet_type"] == int(PacketType.TRIGGERED_CAPTURE) and
+            rf_state["values"]["sample_rate_hz"] != INTERNAL_SAMPLE_RATE_HZ):
+        raise ProtocolError("TRIGGERED_CAPTURE must use the native 61.44 MSPS rate")
     if rf_state and rf_state["values"]["sample_rate_hz"] == EGRESS_SAMPLE_RATE_HZ:
         resampler = by_name.get("RESAMPLER_STATE")
         if resampler is None:
@@ -632,6 +635,7 @@ def unpack_data_packet(packet):
                                       if metadata["frame_count"] else 0)
         if (width is None or metadata["fft_size"] == 0 or metadata["hop_size"] == 0 or
                 metadata["frame_count"] == 0 or metadata["bin_count"] == 0 or
+                metadata["timestamp_reference"] != int(TimestampReference.FIRST_SAMPLE) or
                 header["sample_count"] != span or
                 metadata["first_frame_timestamp"] != header["sample_timestamp"] or
                 len(payload) != metadata["frame_count"] * metadata["bin_count"] * channels * width):
@@ -642,10 +646,30 @@ def unpack_data_packet(packet):
             raise ProtocolError("DETECTOR_EVENT must be payload-free and timestamp-aligned")
     if header["packet_type"] == int(PacketType.TRIGGERED_CAPTURE):
         metadata = by_name["TRIGGER_CAPTURE"]["values"]
-        if (metadata["segment_count"] == 0 or metadata["segment_index"] >= metadata["segment_count"] or
+        total_samples = metadata["pre_trigger_samples"] + 1 + metadata["post_trigger_samples"]
+        timestamp_offset = header["sample_timestamp"] - metadata["first_timestamp"]
+        segment_end = timestamp_offset + header["sample_count"]
+        index_in_range = (metadata["segment_count"] != 0 and
+                          metadata["segment_index"] < metadata["segment_count"])
+        following_segments = (metadata["segment_count"] - metadata["segment_index"] - 1
+                              if index_in_range else 0)
+        final_segment = (index_in_range and
+                         metadata["segment_index"] == metadata["segment_count"] - 1)
+        end_of_burst = bool(header["flags"] & int(DataFlag.END_OF_BURST))
+        if (total_samples > 0xFFFFFFFF or
+                metadata["first_timestamp"] > UINT64_MAX - (total_samples - 1) or
+                metadata["trigger_timestamp"] != metadata["first_timestamp"] + metadata["pre_trigger_samples"] or
+                metadata["first_timestamp"] > header["sample_timestamp"] or
+                timestamp_offset > 0xFFFFFFFF or header["sample_count"] == 0 or
+                not index_in_range or metadata["segment_count"] > total_samples or
                 metadata["capture_format"] != header["sample_format"] or
                 metadata["capture_channel_mask"] != header["channel_mask"] or
-                metadata["first_timestamp"] != header["sample_timestamp"]):
+                metadata["segment_index"] > timestamp_offset or
+                ((metadata["segment_index"] == 0) != (timestamp_offset == 0)) or
+                segment_end > total_samples or
+                total_samples - segment_end < following_segments or
+                final_segment != (segment_end == total_samples) or
+                end_of_burst != final_segment):
             raise ProtocolError("TRIGGERED_CAPTURE metadata does not match the IQ segment")
     if header["packet_type"] == int(PacketType.STATUS_SNAPSHOT):
         if payload or header["sample_count"] != 0:

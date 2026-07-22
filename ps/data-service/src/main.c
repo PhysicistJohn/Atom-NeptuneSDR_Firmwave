@@ -29,9 +29,12 @@ static void usage(FILE *stream, const char *program)
         "  --channels 1|2|3          RX channel mask (default 1)\n"
         "  --samples-per-packet N    default 4096\n"
         "  --sample-rate N           default 55000000\n"
-        "  --center-frequency HZ     required RF-state snapshot\n"
+        "  --state-snapshot PATH     control snapshot (default /run/neptune/state.snapshot)\n"
+        "  --manual-state            development-only explicit metadata below\n"
+        "  --center-frequency HZ     manual RF-state snapshot\n"
         "  --rf-bandwidth HZ         default 20000000\n"
         "  --configuration-revision N required, must match DMA blocks\n"
+        "  --calibration-revision N required measurement metadata\n"
         "  --device-state-revision N required, must match DMA blocks\n"
         "  --state-activation-timestamp N required ingress tick\n"
         "  --rx1-gain-mdb N          required measurement metadata\n"
@@ -52,6 +55,9 @@ static int parse_u32(const char *text, uint32_t minimum, uint32_t maximum,
 {
     char *end;
     unsigned long parsed;
+    if (text == NULL || text[0] == '-') {
+        return -EINVAL;
+    }
     errno = 0;
     parsed = strtoul(text, &end, 10);
     if (errno != 0 || end == text || *end != '\0' || parsed < minimum ||
@@ -67,6 +73,9 @@ static int parse_u64(const char *text, uint64_t minimum, uint64_t maximum,
 {
     char *end;
     unsigned long long parsed;
+    if (text == NULL || text[0] == '-') {
+        return -EINVAL;
+    }
     errno = 0;
     parsed = strtoull(text, &end, 10);
     if (errno != 0 || end == text || *end != '\0' || parsed < minimum ||
@@ -142,11 +151,16 @@ int main(int argc, char **argv)
 {
     const char *device = "/dev/neptune-stream";
     const char *destination_text = NULL;
+    const char *state_snapshot = "/run/neptune/state.snapshot";
     uint32_t port = 0;
     uint32_t mtu = 9000;
     bool allow_loopback = false;
+    bool manual_state = false;
+    bool manual_metadata_seen = false;
+    bool state_snapshot_explicit = false;
     bool have_frequency = false;
     bool have_revision = false;
+    bool have_calibration_revision = false;
     bool have_device_state_revision = false;
     bool have_state_activation = false;
     bool have_rx1_gain = false;
@@ -186,12 +200,19 @@ int main(int argc, char **argv)
             allow_loopback = true;
             continue;
         }
+        if (strcmp(option, "--manual-state") == 0) {
+            manual_state = true;
+            continue;
+        }
         if (index + 1 >= argc) {
             usage(stderr, argv[0]);
             return 2;
         }
         if (strcmp(option, "--device") == 0) {
             device = argv[++index];
+        } else if (strcmp(option, "--state-snapshot") == 0) {
+            state_snapshot = argv[++index];
+            state_snapshot_explicit = true;
         } else if (strcmp(option, "--destination") == 0) {
             destination_text = argv[++index];
         } else if (strcmp(option, "--port") == 0) {
@@ -231,6 +252,7 @@ int main(int argc, char **argv)
             profile.initial_snapshot.state.sample_rate_hz =
                 profile.sample_rate_hz;
         } else if (strcmp(option, "--center-frequency") == 0) {
+            manual_metadata_seen = true;
             if (parse_u64(argv[++index], UINT64_C(70000000),
                           UINT64_C(6000000000),
                           &profile.initial_snapshot.state.center_frequency_hz) !=
@@ -239,43 +261,57 @@ int main(int argc, char **argv)
             }
             have_frequency = true;
         } else if (strcmp(option, "--rf-bandwidth") == 0) {
+            manual_metadata_seen = true;
             if (parse_u32(argv[++index], UINT32_C(200000),
                           UINT32_C(56000000),
                           &profile.initial_snapshot.state.rf_bandwidth_hz) != 0) {
                 return 2;
             }
         } else if (strcmp(option, "--configuration-revision") == 0) {
+            manual_metadata_seen = true;
             if (parse_u32(argv[++index], 0, UINT32_MAX,
                           &profile.initial_snapshot.state.configuration_revision) !=
                 0) {
                 return 2;
             }
             have_revision = true;
+        } else if (strcmp(option, "--calibration-revision") == 0) {
+            manual_metadata_seen = true;
+            if (parse_u32(argv[++index], 0, UINT32_MAX,
+                          &profile.initial_snapshot.calibration_revision) != 0) {
+                return 2;
+            }
+            have_calibration_revision = true;
         } else if (strcmp(option, "--device-state-revision") == 0) {
+            manual_metadata_seen = true;
             if (parse_u32(argv[++index], 0, UINT32_MAX,
                           &profile.initial_snapshot.device_state_revision) != 0) {
                 return 2;
             }
             have_device_state_revision = true;
         } else if (strcmp(option, "--state-activation-timestamp") == 0) {
+            manual_metadata_seen = true;
             if (parse_u64(argv[++index], 0, UINT64_MAX,
                           &profile.initial_snapshot.activation_timestamp) != 0) {
                 return 2;
             }
             have_state_activation = true;
         } else if (strcmp(option, "--rx1-gain-mdb") == 0) {
+            manual_metadata_seen = true;
             if (parse_i32(argv[++index], -10000, 73000,
                           &profile.initial_snapshot.state.rx1_gain_mdb) != 0) {
                 return 2;
             }
             have_rx1_gain = true;
         } else if (strcmp(option, "--rx2-gain-mdb") == 0) {
+            manual_metadata_seen = true;
             if (parse_i32(argv[++index], -10000, 73000,
                           &profile.initial_snapshot.state.rx2_gain_mdb) != 0) {
                 return 2;
             }
             have_rx2_gain = true;
         } else if (strcmp(option, "--rx1-gain-mode") == 0) {
+            manual_metadata_seen = true;
             if (parse_gain_mode(
                     argv[++index],
                     &profile.initial_snapshot.state.rx1_gain_mode) != 0) {
@@ -283,6 +319,7 @@ int main(int argc, char **argv)
             }
             have_rx1_gain_mode = true;
         } else if (strcmp(option, "--rx2-gain-mode") == 0) {
+            manual_metadata_seen = true;
             if (parse_gain_mode(
                     argv[++index],
                     &profile.initial_snapshot.state.rx2_gain_mode) != 0) {
@@ -290,6 +327,7 @@ int main(int argc, char **argv)
             }
             have_rx2_gain_mode = true;
         } else if (strcmp(option, "--digital-gain-q16-16") == 0) {
+            manual_metadata_seen = true;
             if (parse_i32(argv[++index], 1, INT32_MAX,
                           &profile.initial_snapshot.state.digital_gain_q16_16) !=
                 0) {
@@ -297,6 +335,7 @@ int main(int argc, char **argv)
             }
             have_digital_gain = true;
         } else if (strcmp(option, "--temperature-mc") == 0) {
+            manual_metadata_seen = true;
             if (parse_i32(argv[++index], -40000, 125000,
                           &profile.initial_snapshot.state.temperature_mc) != 0) {
                 return 2;
@@ -304,12 +343,14 @@ int main(int argc, char **argv)
             have_temperature = true;
         } else if (strcmp(option, "--pll-lock-mask") == 0) {
             uint32_t mask;
+            manual_metadata_seen = true;
             if (parse_u32(argv[++index], 0, 3, &mask) != 0) {
                 return 2;
             }
             profile.initial_snapshot.state.pll_lock_mask = (uint8_t)mask;
             have_pll_lock = true;
         } else if (strcmp(option, "--device-flags") == 0) {
+            manual_metadata_seen = true;
             if (parse_u32(argv[++index], 0, UINT32_MAX,
                           &profile.initial_snapshot.state.device_flags) != 0) {
                 return 2;
@@ -326,14 +367,7 @@ int main(int argc, char **argv)
             return 2;
         }
     }
-    if (destination_text == NULL || port == 0U || !have_frequency ||
-        !have_revision || !have_device_state_revision ||
-        !have_state_activation || !have_rx1_gain ||
-        ((profile.channel_mask & 2U) != 0U && !have_rx2_gain) ||
-        !have_rx1_gain_mode ||
-        ((profile.channel_mask & 2U) != 0U && !have_rx2_gain_mode) ||
-        !have_digital_gain || !have_temperature || !have_pll_lock ||
-        !have_device_flags ||
+    if (destination_text == NULL || port == 0U ||
         nds_parse_destination(&profile.destination, destination_text,
                               (uint16_t)port, (uint16_t)mtu,
                               allow_loopback) != 0) {
@@ -341,7 +375,33 @@ int main(int argc, char **argv)
                       "invalid or over-capacity destination/stream profile\n");
         return 2;
     }
-    profile.initial_snapshot.state.metadata_complete = true;
+    if (manual_state) {
+        if (state_snapshot_explicit || !have_frequency || !have_revision ||
+            !have_calibration_revision ||
+            !have_device_state_revision || !have_state_activation ||
+            !have_rx1_gain ||
+            ((profile.channel_mask & 2U) != 0U && !have_rx2_gain) ||
+            !have_rx1_gain_mode ||
+            ((profile.channel_mask & 2U) != 0U && !have_rx2_gain_mode) ||
+            !have_digital_gain || !have_temperature || !have_pll_lock ||
+            !have_device_flags) {
+            (void)fprintf(stderr, "manual state metadata is incomplete\n");
+            return 2;
+        }
+        profile.initial_snapshot.state.metadata_complete = true;
+    } else {
+        if (manual_metadata_seen) {
+            (void)fprintf(stderr,
+                          "explicit metadata requires --manual-state\n");
+            return 2;
+        }
+        result = nds_profile_load_state_snapshot(&profile, state_snapshot);
+        if (result != 0) {
+            (void)fprintf(stderr, "state snapshot load failed: %s\n",
+                          strerror(-result));
+            return 1;
+        }
+    }
     if (nds_validate_profile(&profile, &wire_rate, NULL) != 0) {
         (void)fprintf(stderr,
                       "invalid or over-capacity destination/stream profile\n");
@@ -374,9 +434,12 @@ int main(int argc, char **argv)
     memset(&dma_stats, 0, sizeof(dma_stats));
     if (ring.ops->get_stats(&ring, &dma_stats) == 0) {
         (void)fprintf(stderr,
-                      "sent=%llu send_errors=%llu dma_drops=%llu overruns=%llu\n",
+                      "sent=%llu send_errors=%llu state_errors=%llu state_gaps=%llu "
+                      "dma_drops=%llu overruns=%llu\n",
                       (unsigned long long)service.counters.datagrams_sent,
                       (unsigned long long)service.counters.send_errors,
+                      (unsigned long long)service.counters.state_snapshot_errors,
+                      (unsigned long long)service.counters.state_revision_gaps,
                       (unsigned long long)dma_stats.dropped_blocks,
                       (unsigned long long)dma_stats.overrun_events);
     }

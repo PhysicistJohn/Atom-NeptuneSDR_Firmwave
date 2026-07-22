@@ -1,5 +1,6 @@
 `timescale 1ns/1ps
 module tb_neptune_s8bf_revision_boundary;
+  logic busy;
   logic clk = 0;
   logic rst_n = 0;
   logic s_valid = 0;
@@ -8,11 +9,18 @@ module tb_neptune_s8bf_revision_boundary;
   logic signed [15:0] s_q = 0;
   logic s_block_end = 0;
   logic s_flush_partial = 0;
+  logic [1:0] s_normalization_strategy = 1;
+  logic [2:0] s_headroom_bits = 1;
+  logic [15:0] s_attack_blocks = 0;
+  logic [15:0] s_release_blocks = 0;
   logic [63:0] s_source_timestamp = 0;
   logic [31:0] s_source_fraction_q32 = 0;
+  logic [10:0] s_source_phase_numerator = 0;
   logic s_discontinuity = 0;
   logic [31:0] s_config_revision = 7;
   logic [31:0] s_calibration_revision = 9;
+  logic [31:0] s_device_state_revision = 11;
+  logic [31:0] s_state_flags = 0;
   logic m_valid;
   logic m_ready = 1;
   logic signed [7:0] m_i;
@@ -21,19 +29,28 @@ module tb_neptune_s8bf_revision_boundary;
   logic m_block_end;
   logic signed [5:0] m_applied_power;
   logic signed [5:0] m_reconstruction_exponent;
+  logic [31:0] m_scale_numerator;
+  logic [31:0] m_scale_denominator;
+  logic [1:0] m_normalization_strategy;
+  logic [2:0] m_headroom_bits;
   logic [31:0] m_block_sample_count;
   logic [15:0] m_block_peak;
+  logic [31:0] m_block_peak_q16_16;
   logic [63:0] m_block_sum_squares;
+  logic [31:0] m_block_rms_q16_16;
   logic [31:0] m_block_clipping_count;
   logic [63:0] m_source_timestamp;
   logic [31:0] m_source_fraction_q32;
+  logic [10:0] m_source_phase_numerator;
   logic m_discontinuity;
   logic [31:0] m_config_revision;
   logic [31:0] m_calibration_revision;
+  logic [31:0] m_device_state_revision;
+  logic [31:0] m_state_flags;
   integer observed = 0;
 
   always #5 clk = ~clk;
-  neptune_s8bf_buffer #(.BLOCK_SAMPLES(4), .HEADROOM_BITS(1)) dut (.*);
+  neptune_s8bf_buffer #(.BLOCK_SAMPLES(4)) dut (.*);
 
   initial begin
     #100000;
@@ -49,6 +66,7 @@ module tb_neptune_s8bf_revision_boundary;
       s_q = 0;
       s_source_timestamp = timestamp;
       s_source_fraction_q32 = 32'h10000000 + timestamp;
+      s_source_phase_numerator = timestamp;
       s_discontinuity = timestamp == 101;
       s_config_revision = revision;
       s_block_end = final_sample;
@@ -73,14 +91,17 @@ module tb_neptune_s8bf_revision_boundary;
         0: if ($signed(m_i) !== 20 || !m_block_start || m_block_end ||
                m_block_sample_count !== 2 || m_source_timestamp !== 100 ||
                m_source_fraction_q32 !== 32'h10000064 || !m_discontinuity ||
+               m_source_phase_numerator !== 100 ||
                m_config_revision !== 7) $fatal(1, "old revision sample zero");
         1: if ($signed(m_i) !== 40 || m_block_start || !m_block_end ||
                m_block_sample_count !== 2 || m_source_timestamp !== 100 ||
                m_source_fraction_q32 !== 32'h10000064 || !m_discontinuity ||
+               m_source_phase_numerator !== 100 ||
                m_config_revision !== 7) $fatal(1, "old revision sample one");
         2: if ($signed(m_i) !== 60 || !m_block_start || !m_block_end ||
                m_block_sample_count !== 1 || m_source_timestamp !== 102 ||
                m_source_fraction_q32 !== 32'h10000066 || m_discontinuity ||
+               m_source_phase_numerator !== 102 ||
                m_config_revision !== 8) $fatal(1, "new revision sample");
         default: $fatal(1, "unexpected output");
       endcase

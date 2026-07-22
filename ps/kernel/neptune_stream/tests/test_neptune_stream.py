@@ -199,6 +199,18 @@ class NeptuneStreamSourceTests(unittest.TestCase):
         self.assertIn("Every IQ completion carries", readme)
         self.assertIn("including for native RAW and CALIBRATED products", readme)
 
+    def test_configured_count_is_a_word_aligned_dma_capacity(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        readme = (DRIVER_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "sample_count > ns->config.samples_per_slot", source
+        )
+        self.assertIn("ALIGN(payload_bytes, sizeof(u32))", source)
+        self.assertNotIn(
+            "sample_count != ns->config.samples_per_slot", source
+        )
+        self.assertIn("maximum complex samples", readme)
+
     def test_normal_start_preserves_pipeline_configuration(self):
         text = SOURCE.read_text(encoding="utf-8")
         start = text.index("static int neptune_hw_start")

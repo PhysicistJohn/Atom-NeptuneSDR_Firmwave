@@ -1017,6 +1017,146 @@ static void test_linux_backend_rejects_wrong_pl_identity(void)
     CHECK(rmdir(directory) == 0);
 }
 
+static void test_atomic_state_snapshot_publication(void)
+{
+    char directory[] = "/tmp/necp-state-snapshot-XXXXXX";
+    char snapshot_path[512];
+    necp_backend backend;
+    necp_context context;
+    neptune_state_snapshot_v1 snapshot;
+    uint8_t request[NECP_MAX_FRAME_BYTES];
+    uint8_t response[NECP_MAX_FRAME_BYTES];
+    size_t request_length;
+    size_t response_length;
+    CHECK(mkdtemp(directory) != NULL);
+    CHECK(snprintf(snapshot_path, sizeof(snapshot_path), "%s/state.snapshot",
+                   directory) > 0);
+    initialize(&backend, &context);
+    CHECK(necp_context_enable_state_publisher(&context, snapshot_path) == 0);
+    CHECK(neptune_state_snapshot_v1_read_file(snapshot_path, &snapshot) == 0);
+    CHECK(snapshot.flags == (NEPTUNE_STATE_SNAPSHOT_F_RF_VALID |
+                             NEPTUNE_STATE_SNAPSHOT_F_INITIAL));
+    CHECK(snapshot.publisher_epoch != 0U);
+    CHECK(snapshot.publication_sequence == 1U);
+    CHECK(snapshot.configuration_revision == 0U);
+    CHECK(snapshot.device_state_revision == 0U);
+    CHECK(snapshot.activation_timestamp == UINT64_C(4096));
+    CHECK(snapshot.egress_sample_rate_hz ==
+          NEPTUNE_EDGE_EGRESS_SAMPLE_RATE_HZ);
+
+    request_length = make_set_rf_request(request, 0, 0, 0);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) == NEPTUNE_EDGE_STATUS_OK);
+    CHECK(neptune_state_snapshot_v1_read_file(snapshot_path, &snapshot) == 0);
+    CHECK(snapshot.publication_sequence == 2U);
+    CHECK(snapshot.configuration_revision == 1U);
+    CHECK(snapshot.device_state_revision == 1U);
+    CHECK(snapshot.activation_timestamp == get64(response + 24));
+    CHECK((snapshot.flags & NEPTUNE_STATE_SNAPSHOT_F_RF_CHANGE) != 0U);
+    CHECK(snapshot.rx1_gain_mdb == 30000);
+
+    request_length = make_pipeline_request(
+        request, 1, 0,
+        NEPTUNE_EDGE_ROUNDING_MODE_ROUND_TO_NEAREST_EVEN);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) == NEPTUNE_EDGE_STATUS_OK);
+    CHECK(neptune_state_snapshot_v1_read_file(snapshot_path, &snapshot) == 0);
+    CHECK(snapshot.publication_sequence == 3U);
+    CHECK(snapshot.configuration_revision == 2U);
+    CHECK(snapshot.device_state_revision == 1U);
+    CHECK((snapshot.flags & NEPTUNE_STATE_SNAPSHOT_F_PIPELINE_VALID) != 0U);
+    CHECK((snapshot.flags & NEPTUNE_STATE_SNAPSHOT_F_PIPELINE_CHANGE) != 0U);
+    CHECK(snapshot.sample_format == NEPTUNE_EDGE_SAMPLE_FORMAT_S8);
+
+    request_length = make_stream_request(
+        request, NEPTUNE_EDGE_COMMAND_CREATE_STREAM, 2, 9000, 4096);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) == NEPTUNE_EDGE_STATUS_OK);
+    CHECK(neptune_state_snapshot_v1_read_file(snapshot_path, &snapshot) == 0);
+    CHECK(snapshot.publication_sequence == 3U);
+    CHECK(snapshot.configuration_revision == 2U);
+
+    request_length = make_stream_request(
+        request, NEPTUNE_EDGE_COMMAND_START_STREAM, 2, 9000, 4096);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) == NEPTUNE_EDGE_STATUS_OK);
+    CHECK(neptune_state_snapshot_v1_read_file(snapshot_path, &snapshot) == 0);
+    CHECK(snapshot.publication_sequence == 4U);
+    CHECK(snapshot.configuration_revision == 3U);
+    CHECK(snapshot.activation_timestamp == get64(response + 24));
+    CHECK(snapshot.changed_fields ==
+          NEPTUNE_EDGE_CHANGED_FIELD_STREAM_DESTINATION);
+    CHECK((snapshot.flags & NEPTUNE_STATE_SNAPSHOT_F_STREAM_CHANGE) != 0U);
+    CHECK((snapshot.flags & (NEPTUNE_STATE_SNAPSHOT_F_RF_CHANGE |
+                             NEPTUNE_STATE_SNAPSHOT_F_PIPELINE_CHANGE |
+                             NEPTUNE_STATE_SNAPSHOT_F_INITIAL)) == 0U);
+
+    request_length = make_stream_request(
+        request, NEPTUNE_EDGE_COMMAND_STOP_STREAM, 3, 9000, 4096);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) == NEPTUNE_EDGE_STATUS_OK);
+    CHECK(neptune_state_snapshot_v1_read_file(snapshot_path, &snapshot) == 0);
+    CHECK(snapshot.publication_sequence == 5U);
+    CHECK(snapshot.configuration_revision == 4U);
+    CHECK(snapshot.activation_timestamp == get64(response + 24));
+    CHECK(snapshot.changed_fields ==
+          NEPTUNE_EDGE_CHANGED_FIELD_STREAM_DESTINATION);
+    CHECK((snapshot.flags & NEPTUNE_STATE_SNAPSHOT_F_STREAM_CHANGE) != 0U);
+    necp_context_destroy(&context);
+    CHECK(unlink(snapshot_path) == 0);
+    CHECK(rmdir(directory) == 0);
+}
+
+static void test_snapshot_failure_poison_is_control_plane_local(void)
+{
+    char directory[] = "/tmp/necp-state-failure-XXXXXX";
+    char snapshot_path[512];
+    necp_backend backend;
+    necp_context context;
+    uint8_t request[NECP_MAX_FRAME_BYTES];
+    uint8_t response[NECP_MAX_FRAME_BYTES];
+    size_t request_length;
+    size_t response_length;
+    CHECK(mkdtemp(directory) != NULL);
+    CHECK(snprintf(snapshot_path, sizeof(snapshot_path), "%s/state.snapshot",
+                   directory) > 0);
+    initialize(&backend, &context);
+    CHECK(necp_context_enable_state_publisher(&context, snapshot_path) == 0);
+    CHECK(unlink(snapshot_path) == 0);
+    CHECK(mkdir(snapshot_path, S_IRWXU) == 0);
+
+    request_length = make_set_rf_request(request, 0, 0, 0);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) ==
+          NEPTUNE_EDGE_STATUS_INTERNAL_ERROR);
+    CHECK(context.configuration_revision == 1U);
+    CHECK(context.state_publisher_faulted);
+    CHECK(necp_mock_backend_commit_count(&backend) == 1U);
+
+    request_length = build_request(
+        request, sizeof(request), NEPTUNE_EDGE_COMMAND_GET_HEALTH,
+        NEPTUNE_EDGE_CONTROL_FLAG_ACK_REQUIRED, 77, 1, UINT64_MAX, NULL, 0);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) == NEPTUNE_EDGE_STATUS_OK);
+
+    request_length = make_set_rf_request(request, 1, 0, 0);
+    CHECK(necp_handle_frame(&context, request, request_length, response,
+                            sizeof(response), &response_length) == 0);
+    CHECK(response_status(response, response_length) ==
+          NEPTUNE_EDGE_STATUS_INTERNAL_ERROR);
+    CHECK(necp_mock_backend_commit_count(&backend) == 1U);
+    necp_context_destroy(&context);
+    CHECK(rmdir(snapshot_path) == 0);
+    CHECK(rmdir(directory) == 0);
+}
+
 int main(void)
 {
     void (*const tests[])(void) = {
@@ -1040,6 +1180,8 @@ int main(void)
         test_semantic_length_fuzz_never_commits,
         test_linux_backend_uses_read_only_status_node,
         test_linux_backend_rejects_wrong_pl_identity,
+        test_atomic_state_snapshot_publication,
+        test_snapshot_failure_poison_is_control_plane_local,
     };
     size_t index;
     for (index = 0; index < ARRAY_SIZE(tests); ++index) {

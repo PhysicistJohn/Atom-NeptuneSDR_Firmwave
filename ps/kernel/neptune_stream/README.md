@@ -92,9 +92,19 @@ sample-timestamped pipeline and calibration state; hard reset is recovery only.
 
 The shared header is `ps/include/neptune_stream_uapi.h`. Every slot begins with
 the 128-byte little-endian `neptune_stream_block_header`; payload immediately
-follows. The kernel verifies magic, header size, known flags, stream identity,
-channel mask, format, sample count, and exact packed payload length before a
-slot becomes visible.
+follows. The configured sample count is a maximum. A revision boundary or an
+explicit S8BF partial flush may therefore produce a shorter nonzero logical
+block. The kernel verifies magic, header size, known flags, stream identity,
+channel mask, format, `1..configured maximum` sample count, and the exact packed
+logical payload length before a slot becomes visible.
+
+Linux still queues every DMAEngine descriptor at the fixed configured maximum,
+rounded up to a 32-bit transfer boundary. The PL emits zero/full-`TKEEP`
+physical padding after a short logical payload; padding is outside the header's
+`payload_bytes` and is never exposed as a sample. This keeps descriptor length
+constant without silently inventing IQ. The board DMA controller must preserve
+that fixed-length AXI-stream contract before this source boundary can be called
+hardware-validated.
 
 ABI v1 deliberately uses the Edge-v1 numeric format identity:
 

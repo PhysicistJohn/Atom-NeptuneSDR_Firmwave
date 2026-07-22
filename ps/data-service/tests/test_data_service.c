@@ -1,14 +1,18 @@
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#define _DARWIN_C_SOURCE
 
 #include "neptune_data_service.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -67,6 +71,7 @@ static nds_rf_snapshot base_snapshot(void)
     nds_rf_snapshot snapshot;
     memset(&snapshot, 0, sizeof(snapshot));
     snapshot.device_state_revision = 4U;
+    snapshot.calibration_revision = 3U;
     snapshot.activation_timestamp = UINT64_C(100000);
     snapshot.state = base_rf_state();
     return snapshot;
@@ -91,6 +96,86 @@ static nds_stream_profile base_profile(void)
     profile.destination.mtu = 9000;
     profile.initial_snapshot = base_snapshot();
     return profile;
+}
+
+static neptune_state_snapshot_v1 base_wire_snapshot(uint64_t publisher_epoch,
+                                                     uint64_t publication_sequence)
+{
+    neptune_state_snapshot_v1 snapshot;
+    memset(&snapshot, 0, sizeof(snapshot));
+    snapshot.flags = NEPTUNE_STATE_SNAPSHOT_F_RF_VALID |
+                     NEPTUNE_STATE_SNAPSHOT_F_PIPELINE_VALID |
+                     NEPTUNE_STATE_SNAPSHOT_F_INITIAL;
+    snapshot.publisher_epoch = publisher_epoch;
+    snapshot.publication_sequence = publication_sequence;
+    snapshot.configuration_revision = 2U;
+    snapshot.calibration_revision = 3U;
+    snapshot.device_state_revision = 4U;
+    snapshot.activation_timestamp = UINT64_C(100000);
+    snapshot.center_frequency_hz = UINT64_C(915000000);
+    snapshot.internal_sample_rate_hz = NEPTUNE_EDGE_INTERNAL_SAMPLE_RATE_HZ;
+    snapshot.egress_sample_rate_hz = NEPTUNE_EDGE_EGRESS_SAMPLE_RATE_HZ;
+    snapshot.rf_bandwidth_hz = UINT32_C(20000000);
+    snapshot.rx1_gain_mdb = 30000;
+    snapshot.rx2_gain_mdb = 30000;
+    snapshot.digital_gain_q16_16 = INT32_C(65536);
+    snapshot.temperature_mc = 42000;
+    snapshot.channel_mask = 1U;
+    snapshot.rx1_gain_mode = NEPTUNE_EDGE_GAIN_MODE_MANUAL;
+    snapshot.rx2_gain_mode = NEPTUNE_EDGE_GAIN_MODE_MANUAL;
+    snapshot.pll_lock_mask = 1U;
+    snapshot.pipeline_enable_mask = NEPTUNE_EDGE_PIPELINE_BLOCK_RAW_TAP |
+                                    NEPTUNE_EDGE_PIPELINE_BLOCK_NORMALIZER |
+                                    NEPTUNE_EDGE_PIPELINE_BLOCK_QUANTIZER;
+    snapshot.output_product_mask =
+        UINT32_C(1) << NEPTUNE_EDGE_PACKET_TYPE_NORMALIZED_IQ;
+    snapshot.pipeline_revision = 2U;
+    snapshot.sample_format = NEPTUNE_EDGE_SAMPLE_FORMAT_S8;
+    snapshot.normalization_strategy =
+        NEPTUNE_EDGE_NORMALIZATION_STRATEGY_FIXED_SHIFT;
+    snapshot.headroom_bits = 1U;
+    snapshot.rounding_mode =
+        NEPTUNE_EDGE_ROUNDING_MODE_ROUND_TO_NEAREST_EVEN;
+    snapshot.fixed_shift = 4U;
+    return snapshot;
+}
+
+static int write_exact_file(const char *path, const uint8_t *bytes,
+                            size_t length)
+{
+    size_t consumed = 0U;
+    int descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    if (descriptor < 0) {
+        return -errno;
+    }
+    while (consumed < length) {
+        ssize_t count = write(descriptor, bytes + consumed, length - consumed);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+        if (count <= 0) {
+            int result = count < 0 ? -errno : -EIO;
+            (void)close(descriptor);
+            return result;
+        }
+        consumed += (size_t)count;
+    }
+    return close(descriptor) == 0 ? 0 : -errno;
+}
+
+static int replace_with_bytes(const char *directory, const char *path,
+                              const uint8_t *bytes, size_t length)
+{
+    char temporary[512];
+    int count = snprintf(temporary, sizeof(temporary), "%s/torn.snapshot",
+                         directory);
+    if (count < 0 || (size_t)count >= sizeof(temporary)) {
+        return -ENAMETOOLONG;
+    }
+    if (write_exact_file(temporary, bytes, length) != 0) {
+        return -EIO;
+    }
+    return rename(temporary, path) == 0 ? 0 : -errno;
 }
 
 static nds_dma_block base_block(const uint8_t *payload, size_t payload_bytes,
@@ -304,7 +389,7 @@ static void test_packet_contract(void)
     block.discontinuity_revision = 10;
     CHECK(nds_build_packet(&block, &snapshot, 103, 0, 0, 0, 0,
                            &packet) == 0);
-    CHECK(packet.prefix_bytes == NDS_MAX_PREFIX_BYTES);
+    CHECK(packet.prefix_bytes == NDS_MAX_IQ_PREFIX_BYTES);
     CHECK(get16(packet.prefix + 38) == 6);
     check_header_crc(packet.prefix, packet.prefix_bytes);
     block.flags = DMA_VALID;
@@ -355,7 +440,7 @@ static void test_all_valid_extension_combinations(void)
         {NEPTUNE_EDGE_PACKET_TYPE_NORMALIZED_IQ,
          NEPTUNE_EDGE_SAMPLE_FORMAT_S8BF,
          NEPTUNE_EDGE_EGRESS_SAMPLE_RATE_HZ, 1U, true,
-         NDS_MAX_PREFIX_BYTES, 6U},
+         NDS_MAX_IQ_PREFIX_BYTES, 6U},
     };
     uint8_t payload[16] = {0};
     nds_dma_block block;
@@ -365,6 +450,7 @@ static void test_all_valid_extension_combinations(void)
     for (index = 0; index < ARRAY_SIZE(cases); ++index) {
         unsigned bytes_per_sample;
         snapshot = base_snapshot();
+        snapshot.calibration_revision = cases[index].calibration_revision;
         snapshot.state.sample_rate_hz = cases[index].sample_rate_hz;
         block = base_block(payload, sizeof(payload), 0);
         block.packet_type = cases[index].packet_type;
@@ -471,6 +557,38 @@ static void test_mock_ring_generation(void)
     ring.ops->destroy(&ring);
 }
 
+static void test_v1_ring_rejects_missing_product_record_transport(void)
+{
+    nds_dma_ring ring;
+    nds_service service;
+    nds_stream_profile profile = base_profile();
+    memset(&ring, 0, sizeof(ring));
+    CHECK(nds_mock_ring_create(&ring) == 0);
+    CHECK(ring.ops->configure(&ring, 1U, NEPTUNE_EDGE_PACKET_TYPE_FFT, 1U,
+                              NEPTUNE_EDGE_SAMPLE_FORMAT_NONE, 256U) ==
+          -ENOTSUP);
+    CHECK(ring.ops->configure(&ring, 1U,
+                              NEPTUNE_EDGE_PACKET_TYPE_DETECTOR_EVENT, 1U,
+                              NEPTUNE_EDGE_SAMPLE_FORMAT_NONE, 0U) ==
+          -ENOTSUP);
+    profile.packet_type = NEPTUNE_EDGE_PACKET_TYPE_FFT;
+    profile.sample_format = NEPTUNE_EDGE_SAMPLE_FORMAT_NONE;
+    profile.samples_per_packet = 256U;
+    profile.maximum_packet_rate_hz = 100U;
+    CHECK(nds_product_record_v1_init(&profile.product,
+                                     NEPTUNE_EDGE_PACKET_TYPE_FFT) == 0);
+    profile.product.metadata.fft.fft_size = 256U;
+    profile.product.metadata.fft.bin_count = 8U;
+    profile.product.metadata.fft.window = NEPTUNE_EDGE_WINDOW_KIND_HANN;
+    profile.product.metadata.fft.encoding =
+        NEPTUNE_EDGE_PRODUCT_ENCODING_COMPLEX_I16;
+    profile.product.metadata.fft.output_rate_hz =
+        NEPTUNE_EDGE_EGRESS_SAMPLE_RATE_HZ;
+    CHECK(nds_validate_profile(&profile, NULL, NULL) == 0);
+    CHECK(nds_service_init(&service, &ring, &profile) == -ENOTSUP);
+    ring.ops->destroy(&ring);
+}
+
 static void test_batched_service_and_gap_propagation(void)
 {
     nds_dma_ring ring;
@@ -528,6 +646,71 @@ static void test_batched_service_and_gap_propagation(void)
     CHECK(service.counters.blocks_released == 2);
     CHECK(service.counters.source_sequence_gaps == 1);
     CHECK(service.counters.discontinuities_emitted == 1);
+    nds_service_destroy(&service);
+    ring.ops->destroy(&ring);
+    (void)close(receiver);
+}
+
+static void test_partial_iq_blocks_use_actual_geometry_and_time(void)
+{
+    nds_dma_ring ring;
+    nds_stream_profile profile = base_profile();
+    nds_service service;
+    nds_dma_block block;
+    uint8_t payload[10] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    uint8_t datagram[1024];
+    const uint8_t *extension;
+    uint16_t port;
+    int receiver = receiver_open(&port);
+    ssize_t count;
+    unsigned index;
+    memset(&ring, 0, sizeof(ring));
+    CHECK(receiver >= 0);
+    CHECK(nds_parse_destination(&profile.destination, "127.0.0.1", port,
+                                9000, true) == 0);
+    CHECK(nds_mock_ring_create(&ring) == 0);
+    CHECK(nds_service_init(&service, &ring, &profile) == 0);
+
+    /* The configured 4096 count is a capacity. A revision boundary may close
+     * a shorter logical packet without adding synthetic samples. */
+    block = base_block(payload, 4U, 0U);
+    block.sample_count = 2U;
+    CHECK(nds_mock_ring_push(&ring, &block, payload, 4U) == 0);
+
+    block = base_block(payload + 4, 6U, 1U);
+    block.sample_count = 3U;
+    block.sample_timestamp = UINT64_C(100002);
+    block.resampler_phase_numerator = 322U;
+    block.output_sample_index = 2U;
+    CHECK(nds_mock_ring_push(&ring, &block, payload + 4, 6U) == 0);
+    CHECK(nds_service_step(&service, 0) == 1);
+
+    for (index = 0; index < 2U; ++index) {
+        size_t prefix_length;
+        count = recv(receiver, datagram, sizeof(datagram), 0);
+        CHECK(count > 0);
+        prefix_length = (size_t)datagram[5] * 4U;
+        CHECK(get32(datagram + 32) == (index == 0U ? 2U : 3U));
+        CHECK(get32(datagram + 40) == (index == 0U ? 4U : 6U));
+        CHECK(find_extension(datagram, prefix_length,
+                             NEPTUNE_EDGE_DATA_EXTENSION_RESAMPLER_STATE,
+                             &extension) == 1);
+        CHECK(get16(extension + 20) == (index == 0U ? 0U : 322U));
+        CHECK(get64(extension + 32) == (index == 0U ? 0U : 2U));
+        check_header_crc(datagram, prefix_length);
+    }
+    CHECK(service.expected_input_timestamp == UINT64_C(100005));
+    CHECK(service.expected_resampler_phase == 805U);
+    CHECK(service.expected_output_sample_index == 5U);
+    CHECK(service.counters.datagrams_sent == 2U);
+    CHECK(service.counters.blocks_released == 2U);
+    CHECK(service.counters.timestamp_discontinuities == 0U);
+
+    block = base_block(payload, 2U, 2U);
+    block.sample_count = 0U;
+    CHECK(nds_mock_ring_push(&ring, &block, payload, 2U) == -EINVAL);
+    block.sample_count = profile.samples_per_packet + 1U;
+    CHECK(nds_mock_ring_push(&ring, &block, payload, 2U) == -EINVAL);
     nds_service_destroy(&service);
     ring.ops->destroy(&ring);
     (void)close(receiver);
@@ -776,6 +959,263 @@ static void test_discontinuity_revision_exhaustion(void)
     (void)close(receiver);
 }
 
+static void test_state_snapshot_codec_and_torn_file_rejection(void)
+{
+    char directory[] = "/tmp/nds-snapshot-codec-XXXXXX";
+    char path[512];
+    uint8_t wire[NEPTUNE_STATE_SNAPSHOT_BYTES];
+    neptune_state_snapshot_v1 source = base_wire_snapshot(11U, 1U);
+    neptune_state_snapshot_v1 decoded;
+    CHECK(mkdtemp(directory) != NULL);
+    CHECK(snprintf(path, sizeof(path), "%s/state.snapshot", directory) > 0);
+    CHECK(neptune_state_snapshot_v1_encode(&source, wire) == 0);
+    CHECK(neptune_state_snapshot_v1_decode(wire, sizeof(wire), &decoded) == 0);
+    CHECK(decoded.publisher_epoch == 11U);
+    CHECK(decoded.configuration_revision == 2U);
+    CHECK(decoded.center_frequency_hz == UINT64_C(915000000));
+    CHECK(neptune_state_snapshot_v1_decode(wire, sizeof(wire) - 1U,
+                                            &decoded) == -EMSGSIZE);
+    wire[4] = 2U;
+    CHECK(neptune_state_snapshot_v1_decode(wire, sizeof(wire), &decoded) ==
+          -EPROTONOSUPPORT);
+    CHECK(neptune_state_snapshot_v1_encode(&source, wire) == 0);
+    wire[12] ^= UINT8_C(0x80);
+    CHECK(neptune_state_snapshot_v1_decode(wire, sizeof(wire), &decoded) ==
+          -EPROTONOSUPPORT);
+    CHECK(neptune_state_snapshot_v1_encode(&source, wire) == 0);
+    wire[72] ^= UINT8_C(1);
+    CHECK(neptune_state_snapshot_v1_decode(wire, sizeof(wire), &decoded) ==
+          -EBADMSG);
+
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &source) == 0);
+    CHECK(neptune_state_snapshot_v1_read_file(path, &decoded) == 0);
+    CHECK(neptune_state_snapshot_v1_encode(&source, wire) == 0);
+    CHECK(replace_with_bytes(directory, path, wire, sizeof(wire) - 1U) == 0);
+    CHECK(neptune_state_snapshot_v1_read_file(path, &decoded) == -EMSGSIZE);
+    CHECK(unlink(path) == 0);
+    CHECK(rmdir(directory) == 0);
+}
+
+static void test_ipc_snapshot_activation_boundary(void)
+{
+    char directory[] = "/tmp/nds-snapshot-boundary-XXXXXX";
+    char path[512];
+    nds_dma_ring ring;
+    nds_stream_profile profile = base_profile();
+    nds_service service;
+    neptune_state_snapshot_v1 initial = base_wire_snapshot(21U, 1U);
+    neptune_state_snapshot_v1 transition = initial;
+    nds_dma_block block;
+    uint8_t payload[8192] = {0};
+    uint8_t datagram[10000];
+    const uint8_t *extension;
+    uint16_t port;
+    int receiver = receiver_open(&port);
+    ssize_t count;
+    unsigned index;
+    memset(&ring, 0, sizeof(ring));
+    CHECK(receiver >= 0);
+    CHECK(mkdtemp(directory) != NULL);
+    CHECK(snprintf(path, sizeof(path), "%s/state.snapshot", directory) > 0);
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &initial) == 0);
+    CHECK(nds_parse_destination(&profile.destination, "127.0.0.1", port, 9000,
+                                true) == 0);
+    profile.state_snapshot_path = path;
+    CHECK(nds_mock_ring_create(&ring) == 0);
+    CHECK(nds_service_init(&service, &ring, &profile) == 0);
+
+    block = base_block(payload, sizeof(payload), 1U);
+    transition.flags &= ~NEPTUNE_STATE_SNAPSHOT_F_INITIAL;
+    transition.flags |= NEPTUNE_STATE_SNAPSHOT_F_RF_CHANGE;
+    transition.publication_sequence = 2U;
+    transition.configuration_revision = 3U;
+    transition.device_state_revision = 5U;
+    transition.activation_timestamp = block.sample_timestamp;
+    transition.changed_fields = NEPTUNE_EDGE_CHANGED_FIELD_ANALOG_GAIN;
+    transition.center_frequency_hz = UINT64_C(916000000);
+    transition.rx1_gain_mdb = 47000;
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &transition) == 0);
+
+    block = base_block(payload, sizeof(payload), 0U);
+    CHECK(nds_mock_ring_push(&ring, &block, payload, sizeof(payload)) == 0);
+    block = base_block(payload, sizeof(payload), 1U);
+    block.configuration_revision = 3U;
+    block.device_state_revision = 5U;
+    CHECK(nds_mock_ring_push(&ring, &block, payload, sizeof(payload)) == 0);
+    CHECK(nds_service_step(&service, 0) == 1);
+    for (index = 0; index < 2U; ++index) {
+        size_t prefix_length;
+        count = recv(receiver, datagram, sizeof(datagram), 0);
+        CHECK(count > 0);
+        prefix_length = (size_t)datagram[5] * 4U;
+        CHECK(get32(datagram + 44) == (index == 0U ? 2U : 3U));
+        CHECK(find_extension(datagram, prefix_length,
+                             NEPTUNE_EDGE_DATA_EXTENSION_RF_STATE,
+                             &extension) == 1);
+        CHECK(get64(extension + 8) ==
+              (index == 0U ? UINT64_C(915000000) : UINT64_C(916000000)));
+    }
+    transition.flags &= ~NEPTUNE_STATE_SNAPSHOT_F_RF_CHANGE;
+    transition.flags |= NEPTUNE_STATE_SNAPSHOT_F_PIPELINE_CHANGE;
+    transition.publication_sequence = 3U;
+    transition.configuration_revision = 4U;
+    transition.device_state_revision = 5U;
+    block = base_block(payload, sizeof(payload), 2U);
+    transition.activation_timestamp = block.sample_timestamp;
+    transition.changed_fields = NEPTUNE_EDGE_CHANGED_FIELD_QUANTIZATION;
+    transition.pipeline_revision = 3U;
+    transition.headroom_bits = 2U;
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &transition) == 0);
+    block.configuration_revision = 4U;
+    block.device_state_revision = 5U;
+    CHECK(nds_mock_ring_push(&ring, &block, payload, sizeof(payload)) == 0);
+    CHECK(nds_service_step(&service, 0) == 1);
+    count = recv(receiver, datagram, sizeof(datagram), 0);
+    CHECK(count > 0);
+    CHECK(get32(datagram + 44) == 4U);
+    CHECK(get32(datagram + 56) == 5U);
+
+    transition.flags &= ~NEPTUNE_STATE_SNAPSHOT_F_PIPELINE_CHANGE;
+    transition.flags |= NEPTUNE_STATE_SNAPSHOT_F_STREAM_CHANGE;
+    transition.publication_sequence = 4U;
+    transition.configuration_revision = 5U;
+    transition.device_state_revision = 5U;
+    block = base_block(payload, sizeof(payload), 3U);
+    transition.activation_timestamp = block.sample_timestamp;
+    transition.changed_fields = NEPTUNE_EDGE_CHANGED_FIELD_STREAM_DESTINATION;
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &transition) == 0);
+    block.configuration_revision = 5U;
+    block.device_state_revision = 5U;
+    CHECK(nds_mock_ring_push(&ring, &block, payload, sizeof(payload)) == 0);
+    CHECK(nds_service_step(&service, 0) == 1);
+    count = recv(receiver, datagram, sizeof(datagram), 0);
+    CHECK(count > 0);
+    CHECK(get32(datagram + 44) == 5U);
+    CHECK(get32(datagram + 56) == 5U);
+    CHECK(service.counters.state_snapshot_updates == 4U);
+    CHECK(service.counters.state_snapshot_errors == 0U);
+    nds_service_destroy(&service);
+    ring.ops->destroy(&ring);
+    CHECK(unlink(path) == 0);
+    CHECK(rmdir(directory) == 0);
+    (void)close(receiver);
+}
+
+static void test_ipc_snapshot_gap_stale_and_malformed_fail_closed(void)
+{
+    char directory[] = "/tmp/nds-snapshot-errors-XXXXXX";
+    char path[512];
+    nds_dma_ring ring;
+    nds_stream_profile profile = base_profile();
+    nds_service service;
+    neptune_state_snapshot_v1 initial = base_wire_snapshot(31U, 1U);
+    neptune_state_snapshot_v1 candidate = initial;
+    uint8_t malformed[17] = {0};
+    uint16_t port;
+    int receiver = receiver_open(&port);
+    memset(&ring, 0, sizeof(ring));
+    CHECK(receiver >= 0);
+    CHECK(mkdtemp(directory) != NULL);
+    CHECK(snprintf(path, sizeof(path), "%s/state.snapshot", directory) > 0);
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &initial) == 0);
+    CHECK(nds_parse_destination(&profile.destination, "127.0.0.1", port, 9000,
+                                true) == 0);
+    profile.state_snapshot_path = path;
+    CHECK(nds_mock_ring_create(&ring) == 0);
+    CHECK(nds_service_init(&service, &ring, &profile) == 0);
+
+    candidate.flags &= ~NEPTUNE_STATE_SNAPSHOT_F_INITIAL;
+    candidate.flags |= NEPTUNE_STATE_SNAPSHOT_F_RF_CHANGE;
+    candidate.publication_sequence = 3U;
+    candidate.configuration_revision = 4U;
+    candidate.device_state_revision = 5U;
+    candidate.activation_timestamp += 1000U;
+    candidate.changed_fields = NEPTUNE_EDGE_CHANGED_FIELD_ANALOG_GAIN;
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &candidate) == 0);
+    CHECK(nds_service_poll_state_snapshot(&service) == -EPIPE);
+    CHECK(service.counters.state_revision_gaps == 1U);
+
+    candidate = initial;
+    candidate.flags &= ~NEPTUNE_STATE_SNAPSHOT_F_INITIAL;
+    candidate.flags |= NEPTUNE_STATE_SNAPSHOT_F_RF_CHANGE;
+    candidate.publication_sequence = 2U;
+    candidate.configuration_revision = 1U;
+    candidate.device_state_revision = 3U;
+    candidate.activation_timestamp += 2000U;
+    candidate.changed_fields = NEPTUNE_EDGE_CHANGED_FIELD_ANALOG_GAIN;
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &candidate) == 0);
+    CHECK(nds_service_poll_state_snapshot(&service) == -ESTALE);
+    CHECK(service.counters.stale_state_snapshots == 1U);
+
+    CHECK(replace_with_bytes(directory, path, malformed, sizeof(malformed)) == 0);
+    CHECK(nds_service_poll_state_snapshot(&service) == -EMSGSIZE);
+    CHECK(service.counters.state_snapshot_errors == 3U);
+    nds_service_destroy(&service);
+    ring.ops->destroy(&ring);
+    CHECK(unlink(path) == 0);
+    CHECK(rmdir(directory) == 0);
+    (void)close(receiver);
+}
+
+static void test_publisher_restart_is_discontinuous_but_not_data_dependent(void)
+{
+    char directory[] = "/tmp/nds-snapshot-restart-XXXXXX";
+    char path[512];
+    nds_dma_ring ring;
+    nds_stream_profile profile = base_profile();
+    nds_service service;
+    neptune_state_snapshot_v1 initial = base_wire_snapshot(41U, 7U);
+    neptune_state_snapshot_v1 restarted = initial;
+    nds_dma_block block;
+    uint8_t payload[8192] = {0};
+    uint8_t datagram[10000];
+    const uint8_t *extension;
+    uint16_t port;
+    int receiver = receiver_open(&port);
+    ssize_t count;
+    memset(&ring, 0, sizeof(ring));
+    CHECK(receiver >= 0);
+    CHECK(mkdtemp(directory) != NULL);
+    CHECK(snprintf(path, sizeof(path), "%s/state.snapshot", directory) > 0);
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &initial) == 0);
+    CHECK(nds_parse_destination(&profile.destination, "127.0.0.1", port, 9000,
+                                true) == 0);
+    profile.state_snapshot_path = path;
+    CHECK(nds_mock_ring_create(&ring) == 0);
+    CHECK(nds_service_init(&service, &ring, &profile) == 0);
+
+    restarted.publisher_epoch = 42U;
+    restarted.publication_sequence = 1U;
+    restarted.activation_timestamp += 64U;
+    CHECK(neptune_state_snapshot_v1_publish_atomic(path, &restarted) == 0);
+    block = base_block(payload, sizeof(payload), 0U);
+    CHECK(nds_mock_ring_push(&ring, &block, payload, sizeof(payload)) == 0);
+    CHECK(nds_service_step(&service, 0) == 1);
+    count = recv(receiver, datagram, sizeof(datagram), 0);
+    CHECK(count > 0);
+    CHECK((get32(datagram + 8) & NEPTUNE_EDGE_DATA_FLAG_DISCONTINUITY) != 0U);
+    CHECK(find_extension(datagram, (size_t)datagram[5] * 4U,
+                         NEPTUNE_EDGE_DATA_EXTENSION_DISCONTINUITY,
+                         &extension) == 1);
+    CHECK(get16(extension + 8) ==
+          NEPTUNE_EDGE_DISCONTINUITY_REASON_PIPELINE_RESTART);
+    CHECK(service.counters.state_publisher_restarts == 1U);
+
+    /* The publisher may now be absent; the immutable file and current state
+     * are sufficient for the data plane to continue independently. */
+    block = base_block(payload, sizeof(payload), 1U);
+    CHECK(nds_mock_ring_push(&ring, &block, payload, sizeof(payload)) == 0);
+    CHECK(nds_service_step(&service, 0) == 1);
+    count = recv(receiver, datagram, sizeof(datagram), 0);
+    CHECK(count > 0);
+    CHECK((get32(datagram + 8) & NEPTUNE_EDGE_DATA_FLAG_DISCONTINUITY) == 0U);
+    nds_service_destroy(&service);
+    ring.ops->destroy(&ring);
+    CHECK(unlink(path) == 0);
+    CHECK(rmdir(directory) == 0);
+    (void)close(receiver);
+}
+
 int main(void)
 {
     void (*const tests[])(void) = {
@@ -785,13 +1225,19 @@ int main(void)
         test_all_valid_extension_combinations,
         test_malformed_block_fuzz,
         test_mock_ring_generation,
+        test_v1_ring_rejects_missing_product_record_transport,
         test_batched_service_and_gap_propagation,
+        test_partial_iq_blocks_use_actual_geometry_and_time,
         test_kernel_accounted_gap_is_exactly_once,
         test_timestamped_rf_snapshot_transition,
         test_stale_rf_snapshot_stops_stream,
         test_cleanup_after_late_acquire_error,
         test_cleanup_continues_after_release_error,
         test_discontinuity_revision_exhaustion,
+        test_state_snapshot_codec_and_torn_file_rejection,
+        test_ipc_snapshot_activation_boundary,
+        test_ipc_snapshot_gap_stale_and_malformed_fail_closed,
+        test_publisher_restart_is_discontinuous_but_not_data_dependent,
     };
     size_t index;
     for (index = 0; index < ARRAY_SIZE(tests); ++index) {

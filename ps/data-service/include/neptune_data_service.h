@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 #include "neptune_edge_v1.h"
+#include "neptune_product_record_v1.h"
+#include "neptune_state_snapshot_v1.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -13,12 +15,15 @@ extern "C" {
 
 #define NDS_MAX_BATCH 32U
 #define NDS_MAX_RF_SNAPSHOTS 16U
-/* Canonical v1 maximum: base + RF + quantization + resampler +
- * discontinuity + block statistics + payload CRC. */
-#define NDS_MAX_PREFIX_BYTES 272U
+#define NDS_STATE_SNAPSHOT_PATH_BYTES 1024U
+/* Canonical IQ v1 maximum without product metadata. */
+#define NDS_MAX_IQ_PREFIX_BYTES 272U
+/* Canonical maximum: native-rate triggered S8BF with discontinuity metadata. */
+#define NDS_MAX_PREFIX_BYTES 284U
 
-/* DMA metadata is deliberately isomorphic to the kernel UAPI but does not
- * expose Linux ioctl types to packetization/tests. */
+/* Common DMA metadata is deliberately isomorphic to the kernel UAPI without
+ * exposing Linux ioctl types to packetization/tests.  `product` is the
+ * separate v1 record seam; the current Linux adapter always leaves it absent. */
 typedef struct nds_dma_block {
     uint32_t slot_index;
     uint32_t generation;
@@ -40,6 +45,7 @@ typedef struct nds_dma_block {
     uint64_t source_sequence;
     uint64_t sample_timestamp;
     uint64_t output_sample_index;
+    neptune_product_record_v1 product;
     const uint8_t *payload;
     size_t payload_bytes;
 } nds_dma_block;
@@ -113,6 +119,7 @@ typedef struct nds_rf_state {
 
 typedef struct nds_rf_snapshot {
     uint32_t device_state_revision;
+    uint32_t calibration_revision;
     uint64_t activation_timestamp;
     nds_rf_state state;
 } nds_rf_snapshot;
@@ -124,8 +131,14 @@ typedef struct nds_stream_profile {
     uint32_t sample_format;
     uint32_t samples_per_packet;
     uint32_t sample_rate_hz;
+    /* Required for derived/event/capture products, zero for continuous IQ.
+     * Admission control uses this explicit peak packet rate rather than
+     * guessing a cadence from product geometry. */
+    uint32_t maximum_packet_rate_hz;
+    neptune_product_record_v1 product;
     nds_destination destination;
     nds_rf_snapshot initial_snapshot;
+    const char *state_snapshot_path;
     unsigned batch_size;
 } nds_stream_profile;
 
@@ -140,7 +153,20 @@ typedef struct nds_counters {
     uint64_t discontinuities_emitted;
     uint64_t source_sequence_gaps;
     uint64_t timestamp_discontinuities;
+    uint64_t state_snapshot_updates;
+    uint64_t state_snapshot_errors;
+    uint64_t state_revision_gaps;
+    uint64_t state_publisher_restarts;
+    uint64_t stale_state_snapshots;
 } nds_counters;
+
+typedef struct nds_state_source {
+    bool enabled;
+    bool have_snapshot;
+    char path[NDS_STATE_SNAPSHOT_PATH_BYTES];
+    neptune_state_snapshot_v1 snapshot;
+    neptune_state_snapshot_file_id file_id;
+} nds_state_source;
 
 typedef struct nds_udp_sink {
     int fd;
@@ -167,6 +193,7 @@ typedef struct nds_service {
     uint16_t pending_discontinuity_reason;
     uint32_t pending_lost_samples;
     uint32_t pending_discontinuity_revision;
+    nds_state_source state_source;
 } nds_service;
 
 int nds_validate_profile(const nds_stream_profile *profile,
@@ -174,6 +201,12 @@ int nds_validate_profile(const nds_stream_profile *profile,
                          uint32_t *maximum_samples_per_packet);
 int nds_parse_destination(nds_destination *destination, const char *ipv4,
                           uint16_t port, uint16_t mtu, bool allow_loopback);
+
+int nds_product_record_v1_init(neptune_product_record_v1 *record,
+                               uint32_t packet_type);
+int nds_product_record_v1_matches_profile(
+    const neptune_product_record_v1 *profile,
+    const neptune_product_record_v1 *instance);
 
 int nds_build_packet(const nds_dma_block *block,
                      const nds_rf_snapshot *snapshot,
@@ -193,6 +226,9 @@ int nds_service_init(nds_service *service, nds_dma_ring *ring,
                      const nds_stream_profile *profile);
 int nds_service_add_rf_snapshot(nds_service *service,
                                 const nds_rf_snapshot *snapshot);
+int nds_profile_load_state_snapshot(nds_stream_profile *profile,
+                                    const char *snapshot_path);
+int nds_service_poll_state_snapshot(nds_service *service);
 int nds_service_step(nds_service *service, int timeout_ms);
 void nds_service_destroy(nds_service *service);
 

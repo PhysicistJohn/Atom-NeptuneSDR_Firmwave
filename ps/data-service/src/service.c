@@ -9,6 +9,15 @@ static uint32_t saturating_add_u32(uint32_t left, uint64_t right)
     return right > UINT32_MAX - left ? UINT32_MAX : left + (uint32_t)right;
 }
 
+static bool requires_product_record_transport(uint32_t packet_type)
+{
+    return packet_type == NEPTUNE_EDGE_PACKET_TYPE_FFT ||
+           packet_type == NEPTUNE_EDGE_PACKET_TYPE_STFT ||
+           packet_type == NEPTUNE_EDGE_PACKET_TYPE_DETECTOR_EVENT ||
+           packet_type == NEPTUNE_EDGE_PACKET_TYPE_TRIGGERED_CAPTURE ||
+           packet_type == NEPTUNE_EDGE_PACKET_TYPE_DUAL_CHANNEL_PRODUCT;
+}
+
 static uint64_t last_source_tick(const nds_service *service,
                                  const nds_dma_block *block)
 {
@@ -123,7 +132,8 @@ static int block_matches_profile(const nds_service *service,
                    block->packet_type == service->profile.packet_type &&
                    block->channel_mask == service->profile.channel_mask &&
                    block->sample_format == service->profile.sample_format &&
-                   block->sample_count == service->profile.samples_per_packet
+                   block->sample_count != 0U &&
+                   block->sample_count <= service->profile.samples_per_packet
                ? 0
                : -EPROTO;
 }
@@ -141,7 +151,9 @@ static const nds_rf_snapshot *resolve_snapshot(const nds_service *service,
         active = candidate;
     }
     return active != NULL &&
-                   active->device_state_revision == block->device_state_revision
+                   active->device_state_revision == block->device_state_revision &&
+                   (block->packet_type == NEPTUNE_EDGE_PACKET_TYPE_RAW_IQ ||
+                    active->calibration_revision == block->calibration_revision)
                ? active
                : NULL;
 }
@@ -176,19 +188,42 @@ int nds_service_init(nds_service *service, nds_dma_ring *ring,
         profile == NULL) {
         return -EINVAL;
     }
-    result = nds_validate_profile(profile, &wire_rate, NULL);
-    if (result != 0) {
-        return result;
+    /* Packet builders and profile admission are ready, but the running
+     * service's v1 DMA acquisition and continuity tracker are IQ-only. Do not
+     * let a custom ring accidentally bypass the negotiated transport seam. */
+    if (requires_product_record_transport(profile->packet_type)) {
+        return -ENOTSUP;
     }
-    (void)wire_rate;
     memset(service, 0, sizeof(*service));
     service->ring = ring;
     service->profile = *profile;
     service->sink.fd = -1;
-    result = nds_service_add_rf_snapshot(service, &profile->initial_snapshot);
+    if (profile->state_snapshot_path != NULL) {
+        size_t path_length = strlen(profile->state_snapshot_path);
+        if (path_length == 0U ||
+            path_length >= sizeof(service->state_source.path)) {
+            return path_length == 0U ? -EINVAL : -ENAMETOOLONG;
+        }
+        memcpy(service->state_source.path, profile->state_snapshot_path,
+               path_length + 1U);
+        service->state_source.enabled = true;
+        service->profile.state_snapshot_path = service->state_source.path;
+        result = nds_service_poll_state_snapshot(service);
+        if (result <= 0) {
+            return result == 0 ? -ENODATA : result;
+        }
+        result = 0;
+    } else {
+        result = nds_service_add_rf_snapshot(service, &profile->initial_snapshot);
+    }
     if (result != 0) {
         return result;
     }
+    result = nds_validate_profile(&service->profile, &wire_rate, NULL);
+    if (result != 0) {
+        return result;
+    }
+    (void)wire_rate;
     result = ring->ops->configure(ring, profile->stream_id,
                                   profile->packet_type,
                                   profile->channel_mask,
@@ -218,7 +253,14 @@ int nds_service_add_rf_snapshot(nds_service *service,
         return -EINVAL;
     }
     if (service->snapshot_count >= NDS_MAX_RF_SNAPSHOTS) {
-        return -ENOSPC;
+        if (!service->have_timing_state || service->snapshot_count < 2U ||
+            service->expected_input_timestamp <
+                service->snapshots[1].activation_timestamp) {
+            return -ENOSPC;
+        }
+        memmove(&service->snapshots[0], &service->snapshots[1],
+                (service->snapshot_count - 1U) * sizeof(service->snapshots[0]));
+        --service->snapshot_count;
     }
     candidate = service->profile;
     candidate.initial_snapshot = *snapshot;
@@ -230,10 +272,12 @@ int nds_service_add_rf_snapshot(nds_service *service,
         const nds_rf_snapshot *previous =
             &service->snapshots[service->snapshot_count - 1U];
         if (snapshot->activation_timestamp <= previous->activation_timestamp ||
-            snapshot->device_state_revision <=
-                previous->device_state_revision ||
+            snapshot->device_state_revision < previous->device_state_revision ||
             snapshot->state.configuration_revision <
-                previous->state.configuration_revision) {
+                previous->state.configuration_revision ||
+            (snapshot->device_state_revision == previous->device_state_revision &&
+             snapshot->state.configuration_revision ==
+                 previous->state.configuration_revision)) {
             return -EINVAL;
         }
     }
@@ -259,6 +303,17 @@ int nds_service_step(nds_service *service, int timeout_ms)
     int release_result;
     if (service == NULL || service->ring == NULL || service->ring->ops == NULL) {
         return -EINVAL;
+    }
+    result = nds_service_poll_state_snapshot(service);
+    if (result < 0) {
+        return result;
+    }
+    if (result == 2) {
+        result = schedule_pending(
+            service, NEPTUNE_EDGE_DISCONTINUITY_REASON_PIPELINE_RESTART, 0U);
+        if (result != 0) {
+            return result;
+        }
     }
     result = service->ring->ops->wait(service->ring, timeout_ms);
     if (result <= 0) {

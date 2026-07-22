@@ -564,15 +564,17 @@ static bool neptune_validate_header_locked(struct neptune_stream_dev *ns,
 		return false;
 
 	sample_count = le32_to_cpu(READ_ONCE(header->sample_count));
-	if (sample_count != ns->config.samples_per_slot ||
+	/* CONFIGURE supplies the descriptor capacity, not a promise that every
+	 * logical block is full.  A revision boundary or an explicit S8BF flush
+	 * may close a shorter block; zero-length and over-capacity blocks remain
+	 * malformed. */
+	if (!sample_count || sample_count > ns->config.samples_per_slot ||
 	    neptune_payload_bytes(ns->config.sample_format,
 				 ns->config.channel_mask, sample_count,
 				 &expected_payload))
 		return false;
 	payload_bytes = le32_to_cpu(READ_ONCE(header->payload_bytes));
-	if (payload_bytes != expected_payload ||
-	    payload_bytes !=
-	    ns->block_bytes - NEPTUNE_STREAM_BLOCK_HEADER_SIZE)
+	if (payload_bytes != expected_payload)
 		return false;
 	quantization_exponent =
 		(s32)le32_to_cpu(READ_ONCE(header->quantization_exponent));
@@ -1033,7 +1035,11 @@ static long neptune_configure(struct neptune_stream_dev *ns, void __user *source
 		ret = -EBUSY;
 	} else {
 		ns->config = config;
-		ns->block_bytes = NEPTUNE_STREAM_BLOCK_HEADER_SIZE + payload_bytes;
+		/* The PL pads only the physical AXI transfer.  Header sample_count and
+		 * payload_bytes remain exact, while every queued descriptor has the
+		 * fixed, word-aligned configured capacity. */
+		ns->block_bytes = NEPTUNE_STREAM_BLOCK_HEADER_SIZE +
+				  ALIGN(payload_bytes, sizeof(u32));
 		ns->configured = true;
 		ns->state = NEPTUNE_STREAM_STATE_CONFIGURED;
 		ret = 0;

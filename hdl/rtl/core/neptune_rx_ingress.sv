@@ -10,6 +10,8 @@ module neptune_rx_ingress (
   input  logic [3:0]   channel_mask,
   input  logic [31:0]  config_revision,
   input  logic [31:0]  calibration_revision,
+  input  logic [31:0]  device_state_revision,
+  input  logic [31:0]  state_flags,
   input  logic [63:0]  sample_data,
   output logic         stream_valid,
   input  logic         stream_ready,
@@ -17,6 +19,8 @@ module neptune_rx_ingress (
   output logic [63:0]  stream_timestamp,
   output logic [31:0]  stream_config_revision,
   output logic [31:0]  stream_calibration_revision,
+  output logic [31:0]  stream_device_state_revision,
+  output logic [31:0]  stream_state_flags,
   output logic [3:0]   stream_channel_mask,
   output logic [3:0]   stream_flags,
   output logic         overflow_sticky,
@@ -42,6 +46,8 @@ module neptune_rx_ingress (
       stream_timestamp               <= '0;
       stream_config_revision         <= '0;
       stream_calibration_revision    <= '0;
+      stream_device_state_revision   <= '0;
+      stream_state_flags             <= '0;
       stream_channel_mask            <= '0;
       stream_flags                   <= '0;
       overflow_sticky                <= 1'b0;
@@ -60,6 +66,8 @@ module neptune_rx_ingress (
           stream_timestamp            <= timestamp;
           stream_config_revision      <= config_revision;
           stream_calibration_revision <= calibration_revision;
+          stream_device_state_revision <= device_state_revision;
+          stream_state_flags           <= state_flags;
           stream_channel_mask         <= channel_mask;
           stream_flags[FLAG_DISCONTINUITY] <= timestamp_discontinuity |
                                                discontinuity_pending;

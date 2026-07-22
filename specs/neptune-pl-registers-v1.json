@@ -4,11 +4,22 @@
   "byte_order": "little-endian",
   "data_width_bits": 32,
   "address_span_bytes": 4096,
-  "abi_version": 65536,
+  "abi_version": 65537,
   "magic": 1414546766,
+  "commit_contract": {
+    "timestamp_timebase_hz": 61440000,
+    "immediate_timestamp": "0xffffffffffffffff",
+    "scheduled_target_rule": "strictly greater than the latest observed ingress sample timestamp",
+    "activation_rule": "apply only when the safe-boundary timestamp equals the accepted target",
+    "late_policy": "reject-with-sticky-status",
+    "missed_target_policy": "reject-with-sticky-status",
+    "revision_rule": "expected revision must match and successful activation increments exactly once",
+    "boundary_visibility": "sample/block at activation timestamp uses and carries the new revision",
+    "event_delivery": "valid-ready contact held stable until explicit acknowledgement"
+  },
   "registers": [
     {"name":"MAGIC","offset":0,"access":"RO","reset":1414546766,"description":"ASCII NEPT in little-endian word order"},
-    {"name":"ABI_VERSION","offset":4,"access":"RO","reset":65536,"description":"major 1, minor 0"},
+    {"name":"ABI_VERSION","offset":4,"access":"RO","reset":65537,"description":"major 1, minor 1"},
     {"name":"BUILD_ID_LO","offset":8,"access":"RO","reset":0,"description":"low build identifier"},
     {"name":"BUILD_ID_HI","offset":12,"access":"RO","reset":0,"description":"high build identifier"},
     {"name":"CAPABILITIES","offset":16,"access":"RO","reset":0,"description":"implemented capability bitset"},
@@ -27,10 +38,21 @@
     {"name":"CONFIG_EXPECTED_REVISION","offset":516,"access":"RW","reset":0,"description":"compare-and-commit expected revision"},
     {"name":"CONFIG_ACTIVE_REVISION","offset":520,"access":"RO","reset":0,"description":"active digital configuration revision"},
     {"name":"CALIBRATION_ACTIVE_REVISION","offset":524,"access":"RO","reset":0,"description":"active coefficient revision"},
-    {"name":"CONFIG_ACTIVATE_LO","offset":528,"access":"RW","reset":4294967295,"description":"requested activation timestamp low"},
-    {"name":"CONFIG_ACTIVATE_HI","offset":532,"access":"RW","reset":4294967295,"description":"requested activation timestamp high"},
+    {"name":"CONFIG_ACTIVATE_LO","offset":528,"access":"RW","reset":4294967295,"description":"requested exact activation timestamp low; all ones with high selects next sample"},
+    {"name":"CONFIG_ACTIVATE_HI","offset":532,"access":"RW","reset":4294967295,"description":"requested exact activation timestamp high; all ones with low selects next sample"},
     {"name":"CONFIG_COMMIT","offset":536,"access":"WO","reset":0,"description":"bit zero requests an atomic sample-boundary commit"},
-    {"name":"CONFIG_STATUS","offset":540,"access":"RO","reset":0,"description":"pending/success/conflict/error state"},
+    {"name":"CONFIG_STATUS","offset":540,"access":"RO","reset":0,"description":"live pending/event state plus sticky success and failure reasons"},
+    {"name":"CONFIG_STATUS_CLEAR","offset":544,"access":"WO","reset":0,"description":"bit zero clears sticky config commit result bits without cancelling a pending commit"},
+    {"name":"CONFIG_CHANGED_FIELDS_LO","offset":548,"access":"RW","reset":0,"description":"low control-protocol changed_fields shadow word"},
+    {"name":"CONFIG_CHANGED_FIELDS_HI","offset":552,"access":"RW","reset":0,"description":"high control-protocol changed_fields shadow word"},
+    {"name":"CONFIG_EVENT_STATUS","offset":556,"access":"RO","reset":0,"description":"held configuration state-change event contact status"},
+    {"name":"CONFIG_EVENT_PREVIOUS_REVISION","offset":560,"access":"RO","reset":0,"description":"held state-change previous configuration revision"},
+    {"name":"CONFIG_EVENT_NEW_REVISION","offset":564,"access":"RO","reset":0,"description":"held state-change new configuration revision"},
+    {"name":"CONFIG_EVENT_ACTIVATE_LO","offset":568,"access":"RO","reset":0,"description":"held exact activation ingress timestamp low word"},
+    {"name":"CONFIG_EVENT_ACTIVATE_HI","offset":572,"access":"RO","reset":0,"description":"held exact activation ingress timestamp high word"},
+    {"name":"CONFIG_EVENT_CHANGED_FIELDS_LO","offset":576,"access":"RO","reset":0,"description":"held state-change changed_fields low word"},
+    {"name":"CONFIG_EVENT_CHANGED_FIELDS_HI","offset":580,"access":"RO","reset":0,"description":"held state-change changed_fields high word"},
+    {"name":"CONFIG_EVENT_ACK","offset":584,"access":"WO","reset":0,"description":"bit zero acknowledges the held configuration state-change event"},
 
     {"name":"STREAM0_CONTROL","offset":768,"access":"RW","reset":0,"description":"stream disabled after reset"},
     {"name":"STREAM0_STATUS","offset":772,"access":"RO","reset":0,"description":"running, stalled, overflow state"},
@@ -53,8 +75,18 @@
     {"name":"COEFFICIENT_I","offset":1284,"access":"RW","reset":0,"description":"signed coefficient I"},
     {"name":"COEFFICIENT_Q","offset":1288,"access":"RW","reset":0,"description":"signed coefficient Q"},
     {"name":"COEFFICIENT_WRITE","offset":1292,"access":"WO","reset":0,"description":"write inactive bank"},
-    {"name":"COEFFICIENT_COMMIT","offset":1296,"access":"WO","reset":0,"description":"swap bank at block boundary"},
-    {"name":"COEFFICIENT_STATUS","offset":1300,"access":"RO","reset":0,"description":"bank, pending, and load error"},
+    {"name":"COEFFICIENT_COMMIT","offset":1296,"access":"WO","reset":0,"description":"request an exact or next-safe-boundary bank swap"},
+    {"name":"COEFFICIENT_STATUS","offset":1300,"access":"RO","reset":0,"description":"live bank/pending/event state plus sticky success and failure reasons"},
+    {"name":"COEFFICIENT_EXPECTED_REVISION","offset":1304,"access":"RW","reset":0,"description":"compare-and-commit expected coefficient revision"},
+    {"name":"COEFFICIENT_ACTIVATE_LO","offset":1308,"access":"RW","reset":4294967295,"description":"requested exact activation timestamp low; all ones with high selects next boundary"},
+    {"name":"COEFFICIENT_ACTIVATE_HI","offset":1312,"access":"RW","reset":4294967295,"description":"requested exact activation timestamp high; all ones with low selects next boundary"},
+    {"name":"COEFFICIENT_STATUS_CLEAR","offset":1316,"access":"WO","reset":0,"description":"bit zero clears sticky coefficient result bits without cancelling a pending swap"},
+    {"name":"COEFFICIENT_EVENT_STATUS","offset":1320,"access":"RO","reset":0,"description":"held coefficient state-change event contact status"},
+    {"name":"COEFFICIENT_EVENT_PREVIOUS_REVISION","offset":1324,"access":"RO","reset":0,"description":"held state-change previous coefficient revision"},
+    {"name":"COEFFICIENT_EVENT_NEW_REVISION","offset":1328,"access":"RO","reset":0,"description":"held state-change new coefficient revision"},
+    {"name":"COEFFICIENT_EVENT_ACTIVATE_LO","offset":1332,"access":"RO","reset":0,"description":"held exact coefficient activation ingress timestamp low word"},
+    {"name":"COEFFICIENT_EVENT_ACTIVATE_HI","offset":1336,"access":"RO","reset":0,"description":"held exact coefficient activation ingress timestamp high word"},
+    {"name":"COEFFICIENT_EVENT_ACK","offset":1340,"access":"WO","reset":0,"description":"bit zero acknowledges the held coefficient state-change event"},
 
     {"name":"TRIGGER_CONTROL","offset":1536,"access":"RW","reset":0,"description":"trigger capture disarmed after reset"},
     {"name":"TRIGGER_RING_SAMPLES","offset":1540,"access":"RW","reset":0,"description":"DDR circular-ring capacity"},
@@ -124,7 +156,21 @@
       "PENDING": {"lsb": 0, "width": 1},
       "SUCCESS": {"lsb": 1, "width": 1},
       "REVISION_CONFLICT": {"lsb": 2, "width": 1},
-      "ERROR": {"lsb": 3, "width": 1}
+      "ERROR": {"lsb": 3, "width": 1},
+      "EVENT_PENDING": {"lsb": 4, "width": 1},
+      "LATE": {"lsb": 5, "width": 1},
+      "BUSY": {"lsb": 6, "width": 1},
+      "REVISION_OVERFLOW": {"lsb": 7, "width": 1},
+      "IMMEDIATE_MODE": {"lsb": 8, "width": 1}
+    },
+    "CONFIG_STATUS_CLEAR": {
+      "APPLY": {"lsb": 0, "width": 1}
+    },
+    "CONFIG_EVENT_STATUS": {
+      "VALID": {"lsb": 0, "width": 1}
+    },
+    "CONFIG_EVENT_ACK": {
+      "APPLY": {"lsb": 0, "width": 1}
     },
     "STREAM0_CONTROL": {
       "ENABLE": {"lsb": 0, "width": 1}
@@ -147,6 +193,28 @@
       "APPLY": {"lsb": 0, "width": 1}
     },
     "COEFFICIENT_COMMIT": {
+      "APPLY": {"lsb": 0, "width": 1}
+    },
+    "COEFFICIENT_STATUS": {
+      "PENDING": {"lsb": 0, "width": 1},
+      "SUCCESS": {"lsb": 1, "width": 1},
+      "REVISION_CONFLICT": {"lsb": 2, "width": 1},
+      "ERROR": {"lsb": 3, "width": 1},
+      "EVENT_PENDING": {"lsb": 4, "width": 1},
+      "LATE": {"lsb": 5, "width": 1},
+      "BUSY": {"lsb": 6, "width": 1},
+      "REVISION_OVERFLOW": {"lsb": 7, "width": 1},
+      "IMMEDIATE_MODE": {"lsb": 8, "width": 1},
+      "WRITE_ERROR": {"lsb": 9, "width": 1},
+      "ACTIVE_BANK": {"lsb": 10, "width": 1}
+    },
+    "COEFFICIENT_STATUS_CLEAR": {
+      "APPLY": {"lsb": 0, "width": 1}
+    },
+    "COEFFICIENT_EVENT_STATUS": {
+      "VALID": {"lsb": 0, "width": 1}
+    },
+    "COEFFICIENT_EVENT_ACK": {
       "APPLY": {"lsb": 0, "width": 1}
     },
     "TRIGGER_CONTROL": {

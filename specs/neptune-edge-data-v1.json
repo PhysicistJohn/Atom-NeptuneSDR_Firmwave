@@ -45,11 +45,16 @@
       "sample_rate_hz": [61440000, 55000000],
       "description": "may be tapped before or after rational egress conversion; 55 MHz requires RESAMPLER_STATE"
     },
+    "TRIGGERED_CAPTURE": {
+      "sample_rate_hz": 61440000,
+      "description": "DDR capture segments remain in the native ingress domain"
+    },
     "requirements": [
       "every IQ packet carries RF_STATE",
       "RAW_IQ has calibration_revision zero",
       "CALIBRATED_IQ has a nonzero calibration_revision",
-      "NORMALIZED_IQ uses the exact 55 MHz egress domain"
+      "NORMALIZED_IQ uses the exact 55 MHz egress domain",
+      "TRIGGERED_CAPTURE uses the exact native 61.44 MHz domain"
     ]
   },
   "base_header": {
@@ -407,6 +412,7 @@
       ],
       "requirements": [
         "STFT packets carry exactly one STFT_METADATA extension",
+        "timestamp_reference MUST equal FIRST_SAMPLE",
         "frame timestamps advance by hop_size samples in the declared output rate domain"
       ]
     },
@@ -450,7 +456,13 @@
       ],
       "requirements": [
         "TRIGGERED_CAPTURE IQ packets carry exactly one TRIGGER_CAPTURE extension",
-        "segment indexes start at zero and are less than segment_count"
+        "first_timestamp identifies the first sample of the complete capture, not the current segment",
+        "the capture contains exactly pre_trigger_samples plus one trigger sample plus post_trigger_samples without u32 overflow",
+        "first_timestamp through the final capture sample fits the u64 timestamp domain and trigger_timestamp equals first_timestamp plus pre_trigger_samples",
+        "the base sample_timestamp minus first_timestamp is the current segment sample offset and fits u32",
+        "segment indexes start at zero and are less than segment_count; index zero is equivalent to offset zero",
+        "each segment is nonempty, remains within the capture, and leaves at least one sample for each declared successor",
+        "END_OF_BURST is set exactly on the last segment, which ends exactly at the declared capture total"
       ]
     },
     "STATUS_SNAPSHOT": {

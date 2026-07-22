@@ -31,8 +31,8 @@ dual-channel 55 MSPS S8, and continuous native S16 do not fit one Gigabit link.
 
 ## Versioned seams
 
-The design has three canonical machine-readable contracts and one generated
-profile that binds them:
+The design has three canonical device-facing contracts, one separately
+versioned PS-only product-record ABI, and one generated profile:
 
 1. `neptune-edge-data-v1.json`: fixed 64-byte NEDP header, typed extensions,
    formats, revisions, exact rate state, sequence and discontinuity semantics.
@@ -40,8 +40,10 @@ profile that binds them:
    items, CRC-32C, compare-and-commit, and sample-timestamped activation.
 3. `neptune-pl-registers-v1.json`: one 4 KiB little-endian AXI-Lite map shared
    by RTL, the PS driver, and generated C/SystemVerilog bindings.
-4. `neptune_edge_profile_v1.json`: the custom-v0 execution/rate/safety profile
-   plus byte lengths and SHA-256 identities for every canonical seam.
+4. `neptune-product-record-v1.json`: a fixed native-PS producer-to-packetizer
+   record. It is neither Edge wire data nor the current kernel UAPI.
+5. `neptune_edge_profile_v1.json`: the custom-v0 execution/rate/safety profile
+   plus byte lengths and SHA-256 identities for every device-facing seam.
 
 Generators emit the C, Python, SystemVerilog, and golden-vector derivatives.
 The source gate rejects hand-edited or stale generated files. The paired Twin
@@ -55,47 +57,94 @@ AD9361 RX clock/contact
   -> immutable raw tap
   -> DC correction (bypassable)
   -> widely-linear IQ/channel correction (bypassable)
-  -> frequency-EQ integration contact and coefficient banks (bypassed until a routed FIR exists)
+  -> complex frequency EQ (standalone source-pass; pipeline insertion pending)
   -> validity/discontinuity tracking
   -> exact filtered 61.44-to-55 MSPS conversion
   -> fixed or block-floating quantization
-  -> product metadata/header construction
-  -> DMA completion ring
+  -> IQ metadata/header construction
+  -> IQ-only v1 DMA completion ring
   -> PS batched UDP service
 ```
 
 RTL under `hdl/rtl/core` implements the counter/ingress, correction arithmetic,
-atomic configuration and coefficient swaps, DDC/NCO/CIC primitives, S16/S12P/
-S8 packing, nearest-even S8 and S8BF, block statistics, windows/STFT scheduling,
-peak and energy detectors, dual-channel accumulation, trigger control, NEDP
-CRC/header construction, and TX safety. Each high-rate block has an explicit
-bypass or raw contact where applicable. A non-backpressurable sample clock can
-never be disguised as AXI flow control: overflow raises a sticky fault,
-increments the discontinuity revision, and marks the affected packet.
+atomic configuration and coefficient swaps, a composed DDC/NCO/mixer/CIC
+engine, S16/S12P/S8 packing, nearest-even S8 and S8BF, a dual-channel complex
+FIR equalizer, block statistics, explicit-overlap-store STFT composition, a
+runtime-sized Xilinx FFT wrapper, timestamped detectors, coherent dual-channel
+accumulation, deterministic triggered-capture control/readout, IQ NEDP
+construction, and TX safety. The standalone equalizer
+has independent channel bypass, atomic dual-bank swaps, revision/timestamp
+sidebands, per-beat saturation flags and counters, and configurable
+component/L1 gain bounds. Each high-rate block has
+an explicit bypass or raw contact where applicable. A non-backpressurable
+sample clock can never be disguised as AXI flow control: overflow raises a
+sticky fault, increments the discontinuity revision, and marks the affected
+packet.
 
-The portable source tree does not yet contain a complete FFT transform core,
-the frequency-EQ FIR data path, a DDR circular-buffer writer, or a board-routed
-AD9361 top level. Window/STFT scheduling, coefficient-bank control, trigger
-control, and the corresponding wire layouts are integration contacts, not a
-claim that those products already run on the physical FPGA.
+Configuration and coefficient-bank commits use the 61.44 MHz ingress timestamp
+contract in the PL register schema. An explicit timestamp is accepted only when
+it is still in the future and activates only on an equal safe-boundary tick; a
+past or skipped target is a sticky error and never becomes a late activation.
+The all-ones timestamp is the explicit compatibility mode for the next sample
+or DSP-block boundary. Successful changes publish previous/new revisions,
+their exact activation tick, and configuration changed-fields through a held
+valid/ready contact. Metadata backpressure cannot delay an accepted activation;
+the contact remains stable until software or a packetizer acknowledges it. The
+boundary-effective config/revision and coefficient-bank contacts present the
+new state before that clock edge, ensuring the sample or block at the activation
+timestamp is the first one processed and tagged with the new revision.
 
-The Xilinx FIR implementation is deliberately behind a narrow black-box
-wrapper. Coefficients are generated deterministically and audited by response
-metrics and hashes. A Vivado IP instance and timing-closed board top level may
-only replace that contact after the board interface/clocks are locked.
+The portable source tree contains a pinned generated-XFFT configuration and
+successful isolated Vivado synthesis, but not a board-specific AXI HP/DDR
+capture bridge or board-routed AD9361 top level.
+The triggered-capture engine owns the parameterized circular address space,
+exact pre/post accounting, source selection/metadata snapshot, frozen ordered
+readout, and fail-closed error semantics behind explicit write-command and
+tagged read-response contacts. It does not allocate DDR or invent board
+addresses. The equalizer data path passes standalone portable simulation but
+is not yet inserted into the RX pipeline or included in board implementation/
+timing results. The DDC still needs its compensation FIR, and STFT still needs
+the physical overlap store and its bandwidth implementation. Canonical wire
+extensions and typed PS builders exist for derived products, but their PL
+adapters, product-aware kernel/DMA transport, arbitration, register routing,
+and concurrent top-level integration remain absent. None of the standalone
+engines is a claim that a derived product runs on the physical FPGA.
+See `PL_TRIGGER_CAPTURE.md` for the standalone capture seam and hardware gates.
+
+The Xilinx rational-resampler FIR implementation is deliberately behind a
+narrow black-box wrapper. Its coefficients are generated deterministically
+and audited by response metrics and hashes. A Vivado IP instance and
+timing-closed board top level may only replace that contact after the board
+interface/clocks are locked. The complex equalizer is source-owned RTL; its
+default eight taps imply 64 signed multipliers for two channels, so tap depth,
+DSP mapping, adder-tree timing, and response adequacy must be resolved against
+the final XC7Z020 utilization and implementation reports.
 
 ## Product and memory policy
 
 The normal path uses small elastic FIFOs and a DMA ring. DDR is not inserted
 between DSP stages. DDR is reserved for DMA ownership transfer, circular raw
 capture, pre/post-trigger retention, coefficient staging when BRAM is
-insufficient, and burst download.
+insufficient, and burst download. The portable capture engine freezes its ring
+after the exact post-trigger record and prevents live writes throughout stalled
+readout. A future board bridge must sustain native-rate writes or explicitly
+raise overflow; its FIFO sizing, burst formation, DDR arbitration, and address
+map are still hardware-release gates.
 
-Every DMA completion binds the slot generation to sample timestamp, sequence,
-configuration/calibration/device/discontinuity revisions, format, quantization
-statistics, and exact resampler state. A stale generation or overwritten slot
-is an error, not a packet containing ambiguous data. Kernel and userspace use
-`ps/include/neptune_stream_uapi.h`; the driver refuses a PL magic/ABI mismatch.
+Every current IQ DMA completion binds the slot generation to sample timestamp,
+sequence, configuration/calibration/device/discontinuity revisions, format,
+quantization statistics, and exact resampler state. A stale generation or
+overwritten slot is an error, not a packet containing ambiguous data. Kernel
+and userspace use `ps/include/neptune_stream_uapi.h`; the driver refuses a PL
+magic/ABI mismatch.
+The configured slot count is a maximum: a metadata activation boundary closes
+the old logical packet before its first affected sample, and the next packet
+starts with the new state. Headers retain actual count/payload bytes. PL pads
+only the physical AXI transfer with zero/full-`TKEEP` bytes to the word-aligned
+fixed descriptor capacity; kernel and data service never expose that padding as
+IQ and advance time/index by the actual count.
+ABI v1.0 has no typed derived-product record, and userspace explicitly rejects
+derived streams rather than placing metadata in reserved completion words.
 
 ## Processing-system services
 
@@ -116,14 +165,26 @@ It batches completions, uses jumbo-datagram profiles that fit IPv4/UDP limits,
 and converts every detected ring/network loss into counters and Edge
 discontinuity semantics. The host capture utility validates header/payload CRC,
 sequence, timestamp and resampler continuity while writing replayable records.
+Its standalone builders validate and serialize FFT, STFT, detector, triggered-
+capture, and dual-channel records. Live service admission remains IQ-only until
+a separately negotiated kernel completion ABI supplies those typed records and
+product-specific continuity semantics.
+
+The services share only a low-rate fixed binary snapshot in `/run/neptune`.
+Control publishes it after backend acknowledgement using fsync and atomic
+rename; data validates its version, endian marker, exact length, CRC,
+publisher epoch/sequence, revisions, and activation boundary. Stale or skipped
+state stops the data path, while a publisher restart becomes an explicit
+pipeline-restart discontinuity. The IQ payload remains a zero-copy DMA iovec.
+See `PS_STATE_SNAPSHOT.md`.
 
 ## Persistent state and updates
 
 Calibration bundles are device-serial-bound, SHA-256 checked, coefficient-
 bounded and revision-chained. Installation and rollback are atomic filesystem
 operations. The protocol records a requested ingress activation timestamp and
-the portable PL swaps shadow banks at a block boundary. Enforcing that exact
-requested tick through the board-routed coefficient path remains a physical
+the portable PL enforces it at the matching coefficient block boundary. Routing
+that tested contact through the final board top level remains a physical
 integration gate; data packets must name the revision actually active.
 
 Updates use signed canonical manifests, Ed25519 verification, per-artifact

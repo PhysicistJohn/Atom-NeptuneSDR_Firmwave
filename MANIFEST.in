@@ -6,9 +6,14 @@ recursive-include board *.env *.json *.md
 recursive-include LICENSES *.txt
 recursive-include docs *.md
 recursive-include firmware *.c
-recursive-include hdl *.md *.py *.sv
+recursive-include hdl *.md *.py *.sv *.tcl *.xdc
 recursive-include protocol *.h *.json *.md *.py
 recursive-include ps *.c *.h *.md *.py *.yaml Kconfig Makefile
 recursive-include scripts *.md *.py *.sh
 recursive-include specs *.json
-recursive-include tools *.md *.py *.sh *.yaml Makefile
+recursive-include tools *.md *.py *.sh *.tcl *.xdc *.yaml Makefile
+include tools/vivado/uname-x86_64
+include tools/vivado/gcc-vivado
+include tools/vivado/gxx-vivado
+include tools/vivado/lscpu-vivado
+include tools/vivado/rosetta-vivado-exec

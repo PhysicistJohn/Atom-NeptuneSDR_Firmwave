@@ -20,6 +20,20 @@ def load_validate() -> dict:
     value = json.loads(SPEC.read_text(encoding="utf-8"))
     if value.get("schema") != "neptunesdr.pl-register-map/v1":
         raise ValueError("unsupported PL register schema")
+    contract = value.get("commit_contract")
+    expected_contract = {
+        "timestamp_timebase_hz": 61_440_000,
+        "immediate_timestamp": "0xffffffffffffffff",
+        "scheduled_target_rule": "strictly greater than the latest observed ingress sample timestamp",
+        "activation_rule": "apply only when the safe-boundary timestamp equals the accepted target",
+        "late_policy": "reject-with-sticky-status",
+        "missed_target_policy": "reject-with-sticky-status",
+        "revision_rule": "expected revision must match and successful activation increments exactly once",
+        "boundary_visibility": "sample/block at activation timestamp uses and carries the new revision",
+        "event_delivery": "valid-ready contact held stable until explicit acknowledgement",
+    }
+    if contract != expected_contract:
+        raise ValueError("PL commit contract is incomplete or unsupported")
     span = value.get("address_span_bytes")
     registers = value.get("registers")
     if not isinstance(span, int) or span <= 0 or not isinstance(registers, list) or not registers:
@@ -48,6 +62,8 @@ def load_validate() -> dict:
     by_name = {item["name"]: item for item in registers}
     if value.get("magic") != int.from_bytes(b"NEPT", "little") or by_name["MAGIC"]["reset"] != value["magic"]:
         raise ValueError("PL magic must encode ASCII NEPT consistently")
+    if by_name["ABI_VERSION"]["reset"] != value.get("abi_version"):
+        raise ValueError("ABI_VERSION register reset must match abi_version")
     if by_name["TX_PERSISTENT_INHIBIT"]["reset"] != 1:
         raise ValueError("TX persistent inhibit must reset asserted")
     capabilities = value.get("capability_bits")

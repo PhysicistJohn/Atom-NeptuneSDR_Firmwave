@@ -8,7 +8,7 @@
     "c_binding": {
       "bytes": 111076,
       "path": "protocol/generated/neptune_edge_v1.h",
-      "sha256": "8ec4ab246b4767079e60a1bef7d362914e66dfe23e73872e0b74b06e561b10db"
+      "sha256": "536ae8f354ecd552fc70ed50c18d02a115b071d1bdf27b5a0c7f4af97e0d42dd"
     },
     "calibration_schema": {
       "bytes": 1274,
@@ -21,14 +21,14 @@
       "sha256": "730622eefad05bb2b4937b6c1b30d71b48d0be1d3c838b8c37bd6aa243ae839e"
     },
     "data_schema": {
-      "bytes": 23729,
+      "bytes": 24776,
       "path": "specs/neptune-edge-data-v1.json",
-      "sha256": "78a56d6567a95b2cb5fe471803d9cfe287ade65b38c404b60a8910b6fcf7cb7c"
+      "sha256": "0a0dd7307f310261f0e0e06361a86b913671705ce4227bcf79293fd2d0f86344"
     },
     "golden_vectors": {
       "bytes": 6245,
       "path": "protocol/golden/neptune_edge_v1_vectors.json",
-      "sha256": "acca0d6ba988cffb6bf654c9a71e916d9f87ca32a1fa411b0a3e8991248cc433"
+      "sha256": "7b45f8718aa3b089fecb84b4a0c5f5920beff07ddb3d0e63b1c32e670a86ac88"
     },
     "hardware_manifest_schema": {
       "bytes": 7247,
@@ -36,34 +36,34 @@
       "sha256": "14458f66ea583621ee009f4954832f98b61dabcb6c0ab442eb4b89b91c6a7d59"
     },
     "pl_kernel_header": {
-      "bytes": 9272,
+      "bytes": 13393,
       "path": "ps/include/neptune_pl_registers_v1.h",
-      "sha256": "a2118a87d5d58ddacaa4734d8f941e49d93c7cf04cb655dd7c466b3eee98efa6"
+      "sha256": "e210cb9fc613cc1bab58656c233269d6783943aa112bf5af93e8beb9f533dcc2"
     },
     "pl_register_schema": {
-      "bytes": 10068,
+      "bytes": 15381,
       "path": "specs/neptune-pl-registers-v1.json",
-      "sha256": "b73bf1c6f916a0ddf015025babf77545f6da88276dd2da9945f6abfe6a2f9087"
+      "sha256": "7d4bfb7eeac696ceb2be1dc5a3cc0dd375d489a4b72c186357c58578b46e2caf"
     },
     "pl_systemverilog_package": {
-      "bytes": 10780,
+      "bytes": 15551,
       "path": "hdl/rtl/generated/neptune_pl_registers_v1_pkg.sv",
-      "sha256": "9ce34bb91d794f8de754a0d7ff167404fa53dff680544125dbedb9653fee9928"
+      "sha256": "208cdf9eac43e7c1baf119221275989e5115ad971db761b9c3247c855607e50b"
     },
     "pl_userspace_header": {
-      "bytes": 9272,
+      "bytes": 13393,
       "path": "protocol/generated/neptune_pl_registers_v1.h",
-      "sha256": "a2118a87d5d58ddacaa4734d8f941e49d93c7cf04cb655dd7c466b3eee98efa6"
+      "sha256": "e210cb9fc613cc1bab58656c233269d6783943aa112bf5af93e8beb9f533dcc2"
     },
     "python_binding": {
-      "bytes": 43358,
+      "bytes": 45087,
       "path": "protocol/generated/neptune_edge_v1.py",
-      "sha256": "c27e14185ba0e66e48112ab9f0ffa5f57c5774ac2228692e8ffc8a0d74e6200b"
+      "sha256": "152c54b216879d762e35f48180968389863ec4c285400a5628b5e517475c10ac"
     },
     "stream_uapi": {
-      "bytes": 10193,
+      "bytes": 10690,
       "path": "ps/include/neptune_stream_uapi.h",
-      "sha256": "7805444af99461858d851f00b85fd4bbb88f620b2a818f1bde079da962332c0c"
+      "sha256": "e119938432b394b29d8ad4b9b839103458cd17331c1019dafebef029bdb4fa51"
     },
     "update_schema": {
       "bytes": 1129,

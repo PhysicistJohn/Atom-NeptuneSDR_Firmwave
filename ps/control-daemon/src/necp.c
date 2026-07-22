@@ -434,6 +434,12 @@ static int select_activation(necp_context *context,
 {
     uint64_t now;
     uint64_t requested;
+    if (context->state_publisher_faulted) {
+        set_error(error, NEPTUNE_EDGE_STATUS_INTERNAL_ERROR,
+                  NECP_FIELD_BACKEND, NECP_DETAIL_BACKEND_REJECTED, 0, 0,
+                  EIO);
+        return -1;
+    }
     if ((request->flags & NEPTUNE_EDGE_CONTROL_FLAG_ATOMIC) == 0U) {
         set_error(error, NEPTUNE_EDGE_STATUS_INVALID_VALUE, NECP_FIELD_FLAGS,
                   NECP_DETAIL_MISSING, NEPTUNE_EDGE_CONTROL_FLAG_ATOMIC,
@@ -1128,6 +1134,9 @@ static int handle_set_rf(necp_context *context, const parsed_request *request,
                   INT32_MAX, (int32_t)changed_fields);
         return -1;
     }
+    if (context->device_state_revision == UINT32_MAX) {
+        return backend_error(error, -EOVERFLOW);
+    }
     result = context->backend->ops->commit_rf(context->backend, request->rf,
                                                activation);
     if (result != 0) {
@@ -1138,8 +1147,15 @@ static int handle_set_rf(necp_context *context, const parsed_request *request,
     context->tx_enabled =
         (load_u32((const uint8_t *)request->rf + 44) & NECP_RF_FLAG_TX_ENABLE) != 0U;
     ++context->configuration_revision;
+    ++context->device_state_revision;
     store_u32((uint8_t *)&context->rf_config + 40,
               context->configuration_revision);
+    result = necp_publish_state_snapshot(
+        context, activation, changed_fields,
+        NEPTUNE_STATE_SNAPSHOT_F_RF_CHANGE);
+    if (result != 0) {
+        return backend_error(error, -EIO);
+    }
     return finish_state_change(context, request, previous,
                                context->calibration_revision, activation,
                                changed_fields, response, response_capacity,
@@ -1185,6 +1201,17 @@ static int handle_configure_pipeline(
     }
     previous = context->configuration_revision;
     ++context->configuration_revision;
+    memcpy(&context->pipeline_config, request->pipeline,
+           sizeof(context->pipeline_config));
+    context->pipeline_config_valid = true;
+    store_u32((uint8_t *)&context->pipeline_config + 28,
+              context->configuration_revision);
+    result = necp_publish_state_snapshot(
+        context, activation, changed_fields,
+        NEPTUNE_STATE_SNAPSHOT_F_PIPELINE_CHANGE);
+    if (result != 0) {
+        return backend_error(error, -EIO);
+    }
     return finish_state_change(context, request, previous,
                                context->calibration_revision, activation,
                                changed_fields, response, response_capacity,
@@ -1426,6 +1453,12 @@ static int handle_stream(necp_context *context, const parsed_request *request,
     }
     previous = context->configuration_revision;
     ++context->configuration_revision;
+    result = necp_publish_state_snapshot(
+        context, activation, changed_fields,
+        NEPTUNE_STATE_SNAPSHOT_F_STREAM_CHANGE);
+    if (result != 0) {
+        return backend_error(error, -EIO);
+    }
     return finish_stream_state_change(
         context, request, previous, activation, changed_fields, state,
         &context->streams[slot], response, response_capacity, response_length);
@@ -1615,6 +1648,7 @@ int necp_context_init(necp_context *context, necp_backend *backend)
             return result;
         }
         context->rf_config = rf_config;
+        context->rf_config_valid = true;
     } else if (result != -ENOTSUP && result != -EOPNOTSUPP &&
                result != -ENOSYS) {
         backend->ops->destroy(backend);

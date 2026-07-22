@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# PATH-scoped uname compatibility shim for AMD's x86-only launcher checks.
+set -euo pipefail
+
+if [ "$#" -eq 1 ] && [ "$1" = -m ]; then
+  printf '%s\n' x86_64
+  exit 0
+fi
+
+exec /usr/bin/uname "$@"

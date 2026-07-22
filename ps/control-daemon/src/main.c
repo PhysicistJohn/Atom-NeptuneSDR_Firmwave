@@ -18,7 +18,8 @@ static void usage(FILE *stream, const char *program)
     (void)fprintf(
         stream,
         "usage: %s [--mock] (--stdio | --unix PATH | --functionfs PATH)\n"
-        "          [--sysfs PATH --status-device PATH --tx-inhibit PATH]\n\n"
+        "          [--sysfs PATH --status-device PATH --tx-inhibit PATH]\n"
+        "          [--state-snapshot PATH]\n\n"
         "Frames are raw concatenated NECP messages on stdio/Unix streams.\n"
         "The Linux backend fails closed unless all identity sysfs attributes,\n"
         "the read-only PL status device, and persistent TX inhibit are usable.\n",
@@ -30,6 +31,7 @@ int main(int argc, char **argv)
     const char *sysfs = "/sys/bus/platform/devices/neptune-control";
     const char *status_device = "/dev/neptune-pl-status";
     const char *tx_inhibit = "/var/lib/neptune/tx-inhibit";
+    const char *state_snapshot = "/run/neptune/state.snapshot";
     const char *transport_path = NULL;
     transport_kind transport = TRANSPORT_NONE;
     bool mock = false;
@@ -67,6 +69,9 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[index], "--tx-inhibit") == 0 &&
                    index + 1 < argc) {
             tx_inhibit = argv[++index];
+        } else if (strcmp(argv[index], "--state-snapshot") == 0 &&
+                   index + 1 < argc) {
+            state_snapshot = argv[++index];
         } else if (strcmp(argv[index], "--help") == 0) {
             usage(stdout, argv[0]);
             return 0;
@@ -99,6 +104,13 @@ int main(int argc, char **argv)
         if (backend.ops != NULL && backend.ops->destroy != NULL) {
             backend.ops->destroy(&backend);
         }
+        return 1;
+    }
+    result = necp_context_enable_state_publisher(&context, state_snapshot);
+    if (result != 0) {
+        (void)fprintf(stderr, "state snapshot publisher failed: %s\n",
+                      strerror(-result));
+        necp_context_destroy(&context);
         return 1;
     }
     if (transport == TRANSPORT_STDIO) {

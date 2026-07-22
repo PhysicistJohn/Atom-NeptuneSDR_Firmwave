@@ -54,17 +54,22 @@ scripts/check.sh
 
 The gate uses Icarus Verilog when available. It compiles the portable receive
 pipeline and runs the self-checking SystemVerilog benches in addition to the C
-and Python suites. The pinned Vivado worker is managed separately:
+and Python suites. Vivado has two pinned worker modes: the x86-64/QEMU worker is
+the release-validation contact, while the faster ARM64/VZ worker runs AMD's
+x86-64 tools through Rosetta and is explicitly non-release acceleration:
 
 ```sh
 tools/vivado/vm.sh status
+tools/vivado/vm.sh --rosetta status
 tools/vivado/vm.sh shell
 ```
 
-It is an Ubuntu 22.04 x86_64 VM because Vivado 2023.2 is not a native Apple
-Silicon tool. Installing AMD's suite requires the authenticated installer and
-explicit EULA acceptance; `tools/vivado/install-vivado-2023.2.sh` verifies both
-before it writes `/opt/amd` in the guest.
+The release worker is Ubuntu 22.04 x86-64; the accelerator is Ubuntu 22.04
+ARM64 with a narrowly scoped Rosetta launch contact because Vivado 2023.2 is
+not a native Apple Silicon tool. Installing AMD's suite requires the
+authenticated installer and explicit EULA acceptance;
+`tools/vivado/install-vivado-2023.2.sh` verifies both before it writes
+`/opt/amd` in the guest.
 
 CI's **Generic Linux API compile (non-release)** job is only an out-of-tree
 source/API smoke test against the GitHub runner's current generic Linux headers.
@@ -148,12 +153,16 @@ QSPI update path. See [the board-build contract](docs/BOARD_BUILD.md).
 
 ## Neptune Edge contracts
 
-The primary continuous product is one channel of S8/S8BF IQ at exactly 55 MSPS
-over jumbo-frame Gigabit Ethernet; the PL remains at 61.44 MSPS internally and
-the raw tap retains native capacity. The exact filtered rate ratio is
-1375/1536. Dual-channel or S16 native-rate products are intended for the DDR
-circular-capture path once its board writer is integrated, or can be emitted at
-a lower configured rate, because they cannot fit one 1 Gb/s link. Run the
+The primary continuous target profile is one channel of S8/S8BF IQ at exactly
+55 MSPS over jumbo-frame Gigabit Ethernet; the PL remains at 61.44 MSPS
+internally and the raw tap retains native capacity. The exact filtered rate
+ratio is 1375/1536. Dual-channel or S16 native-rate products are intended for the DDR
+circular-capture path. Its board-independent exact pre/post and frozen-readout
+engine is simulated, while the revision-matched AXI HP/DDR bridge remains a
+physical integration gate; see `docs/PL_TRIGGER_CAPTURE.md`. Board-independent
+DDC/STFT/FFT and typed packet builders define a future lower-rate path, but the
+current IQ-only kernel completion ABI rejects live derived-product streams
+until a negotiated product-aware transport exists. Run the
 executable budget:
 
 ```sh
@@ -182,11 +191,12 @@ images and explicitly forbids QSPI. It does not write a block device. See
 ## Ownership boundary
 
 Firmwave owns guest firmware source, firmware inputs/locks, extraction and ABI
-audit, the canonical board-side interface, and firmware-specific tests. The
-separate twin owns behavioral radio/SoC models, QEMU device models, USB/network
-emulation, host-side protocol clients, and end-to-end acceptance orchestration.
-The repos couple only through the versioned JSON interface and the generated
-runtime manifest; neither imports the other's Python implementation.
+audit, the canonical board-side interface, reference host/conformance tools,
+and firmware-specific tests. The separate Twin owns behavioral radio/SoC
+models, QEMU device models, USB/network emulation, consumer integration, and
+end-to-end acceptance orchestration. The repos couple only through versioned,
+hash-locked contracts and generated manifests; neither imports the other's
+Python implementation.
 
 ## Safety and licensing
 

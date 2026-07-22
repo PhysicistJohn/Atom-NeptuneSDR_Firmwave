@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Present the one numeric topology value Vivado 2023.2 requires under an
+# Apple-Silicon VZ guest. All other native lscpu output is byte-for-byte input
+# to this single-line filter.
+set -euo pipefail
+
+native_lscpu=/opt/neptune-x86-shim/lscpu.real
+if [[ ! -x "$native_lscpu" || -L "$native_lscpu" ]] || \
+   ! /usr/bin/mountpoint -q "$native_lscpu"; then
+  printf '%s\n' 'error: native lscpu compatibility mount is unavailable' >&2
+  exit 2
+fi
+
+if [[ $# -ne 0 ]]; then
+  exec "$native_lscpu" "$@"
+fi
+
+LC_ALL=C "$native_lscpu" | /usr/bin/awk '
+  /^Socket\(s\):[[:space:]]*-[[:space:]]*$/ {
+    sub(/-[[:space:]]*$/, "1")
+  }
+  { print }
+'

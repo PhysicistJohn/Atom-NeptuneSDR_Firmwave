@@ -55,6 +55,15 @@ temperature, and lock state, while the base header binds the calibration
 revision. Raw streams use calibration revision zero and bypass every correction
 stage.
 
+For the PL normalizer, `block_rms_q16_16` is exactly
+`floor(sqrt(sum(I^2 + Q^2) / N) * 65536)`, where `N` is the number of complex
+samples in the block. `block_peak_q16_16` is
+`max(abs(I), abs(Q)) * 65536`. Both are measured before normalization and
+quantization. The scale numerator and denominator describe the forward scale
+and equal `2^-exponent`; the inverse reconstruction remains
+`q * 2^exponent`. This definition is shared by PEAK and RMS strategies and is
+unchanged by attack/release smoothing.
+
 Derived products are no longer implied by prose. FFT, STFT, detector events,
 triggered-capture segments, validity bitsets, status snapshots, and dual-channel
 products each have a fixed typed extension. The generated decoder checks their
@@ -85,9 +94,12 @@ items are bounded to 256 bytes and require length, range, zero-padding, and
 CRC-32C validation. A target may respond `UNSUPPORTED`; it may not acknowledge
 a state change that its board backend did not atomically apply.
 
-`generated/neptune_edge_profile_v1.json` hashes the schemas, register map,
-bindings, golden vectors, board profile, calibration/update contracts, and
-SystemVerilog package into the single `p210-edge-custom-v0` Twin seam.
+`generated/neptune_edge_profile_v1.json` hashes the device-facing schemas,
+register map, bindings, golden vectors, board profile, calibration/update
+contracts, and SystemVerilog package into the single `p210-edge-custom-v0`
+Twin seam. The separately hash-locked `specs/neptune-product-record-v1.json`
+defines a native-PS internal producer contract; it is not Edge wire data or
+kernel UAPI v1.0.
 
 Run `python3 scripts/generate_protocol.py` after an intentional schema change.
 CI and the source gate run the non-mutating equivalent:

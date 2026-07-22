@@ -30,6 +30,7 @@ int main(void)
     block.payload = payload;
     block.payload_bytes = sizeof(payload);
     snapshot.device_state_revision = 2U;
+    snapshot.calibration_revision = 3U;
     snapshot.activation_timestamp = 0U;
     snapshot.state.center_frequency_hz = UINT64_C(915000000);
     snapshot.state.sample_rate_hz = NEPTUNE_EDGE_EGRESS_SAMPLE_RATE_HZ;

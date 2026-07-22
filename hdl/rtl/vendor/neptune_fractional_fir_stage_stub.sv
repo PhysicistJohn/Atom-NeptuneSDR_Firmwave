@@ -21,12 +21,16 @@ module neptune_fractional_fir_stage #(
   input  logic [95:0] s_axis_source_time_q32,
   input  logic [31:0] s_axis_config_revision,
   input  logic [31:0] s_axis_calibration_revision,
+  input  logic [31:0] s_axis_device_state_revision,
+  input  logic [31:0] s_axis_state_flags,
   input  logic        s_axis_tvalid,
   output logic        s_axis_tready,
   output logic [31:0] m_axis_tdata,
   output logic [95:0] m_axis_source_time_q32,
   output logic [31:0] m_axis_config_revision,
   output logic [31:0] m_axis_calibration_revision,
+  output logic [31:0] m_axis_device_state_revision,
+  output logic [31:0] m_axis_state_flags,
   output logic        m_axis_discontinuity,
   output logic        m_axis_tvalid,
   input  logic        m_axis_tready,
@@ -56,6 +60,8 @@ module neptune_fractional_fir_stage #(
       m_axis_source_time_q32         <= 96'd0;
       m_axis_config_revision         <= 32'd0;
       m_axis_calibration_revision    <= 32'd0;
+      m_axis_device_state_revision   <= 32'd0;
+      m_axis_state_flags             <= 32'd0;
       m_axis_discontinuity           <= 1'b0;
       m_axis_tvalid                  <= 1'b0;
       metadata_overflow              <= 1'b0;
@@ -77,6 +83,8 @@ module neptune_fractional_fir_stage #(
           m_axis_source_time_q32      <= s_axis_source_time_q32;
           m_axis_config_revision      <= s_axis_config_revision;
           m_axis_calibration_revision <= s_axis_calibration_revision;
+          m_axis_device_state_revision <= s_axis_device_state_revision;
+          m_axis_state_flags          <= s_axis_state_flags;
           m_axis_discontinuity        <= discontinuity_pending;
           m_axis_tvalid               <= 1'b1;
           discontinuity_pending       <= 1'b0;

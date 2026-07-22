@@ -30,6 +30,7 @@ provision:
         build-essential \
         ca-certificates \
         curl \
+        dbus-x11 \
         git \
         libfontconfig1 \
         libfreetype6 \
@@ -48,7 +49,10 @@ provision:
         rsync \
         tcl \
         unzip \
+        util-linux \
+        x11-utils \
         xz-utils \
+        xvfb \
         zip
       install -d -m 0755 /opt/amd /opt/neptune-build /opt/neptune-tool-cache
       printf '%s\n' 'vivado-worker-schema=neptune.vivado-worker/v1' > /etc/neptune-vivado-worker

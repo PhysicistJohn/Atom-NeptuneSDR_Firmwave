@@ -180,6 +180,8 @@ static int linux_acquire(nds_dma_ring *ring, nds_dma_block *block)
         return linux_acquire_validation_error(state, &completion, -EOVERFLOW);
     }
     memset(block, 0, sizeof(*block));
+    /* neptune_stream ABI v1.0 has no typed product record. Keep `product`
+     * absent; never reinterpret completion.reserved as product metadata. */
     block->slot_index = completion.slot_index;
     block->generation = completion.generation;
     block->flags = completion.flags;

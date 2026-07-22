@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "neptune_edge_v1.h"
+#include "neptune_state_snapshot_v1.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +16,7 @@ extern "C" {
 #define NECP_MAX_FRAME_BYTES (NEPTUNE_EDGE_CONTROL_HEADER_BYTES + NECP_MAX_PAYLOAD_BYTES)
 #define NECP_MAX_STREAMS 8U
 #define NECP_EVENT_QUEUE_DEPTH 8U
+#define NECP_STATE_SNAPSHOT_PATH_BYTES 1024U
 
 #define NECP_RF_FLAG_TX_ENABLE UINT32_C(1)
 
@@ -154,6 +156,7 @@ typedef struct necp_context {
     necp_identity identity;
     necp_health last_health;
     neptune_edge_control_rf_config_v1 rf_config;
+    neptune_edge_control_pipeline_config_v1 pipeline_config;
     necp_stream streams[NECP_MAX_STREAMS];
     uint32_t configuration_revision;
     uint32_t calibration_revision;
@@ -161,6 +164,13 @@ typedef struct necp_context {
     uint32_t device_state_revision;
     bool tx_enabled;
     bool tx_inhibited;
+    bool rf_config_valid;
+    bool pipeline_config_valid;
+    bool state_publisher_enabled;
+    bool state_publisher_faulted;
+    char state_snapshot_path[NECP_STATE_SNAPSHOT_PATH_BYTES];
+    uint64_t state_publisher_epoch;
+    uint64_t state_publication_sequence;
     necp_event_slot event_queue[NECP_EVENT_QUEUE_DEPTH];
     unsigned event_read;
     unsigned event_write;
@@ -178,6 +188,14 @@ typedef int (*necp_frame_callback)(void *opaque, const uint8_t *frame,
 
 int necp_context_init(necp_context *context, necp_backend *backend);
 void necp_context_destroy(necp_context *context);
+int necp_context_enable_state_publisher(necp_context *context,
+                                        const char *snapshot_path);
+
+/* Internal control state-machine contact; exposed for split-source builds. */
+int necp_publish_state_snapshot(necp_context *context,
+                                uint64_t activation_timestamp,
+                                uint64_t changed_fields,
+                                uint32_t publication_flags);
 
 int necp_handle_frame(necp_context *context, const uint8_t *request,
                       size_t request_length, uint8_t *response,

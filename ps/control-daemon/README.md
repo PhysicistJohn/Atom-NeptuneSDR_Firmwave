@@ -9,6 +9,14 @@ transaction identifiers, revision preconditions, and atomic activation times
 before calling a backend. Configuration revisions boot at zero, advance only
 after a backend-confirmed commit, and fail closed rather than wrapping.
 
+After each acknowledged RF or pipeline commit the daemon publishes the complete
+state to `/run/neptune/state.snapshot` (override with `--state-snapshot`) using
+fsync plus same-directory atomic rename. The fixed 160-byte record carries a
+CRC, publisher epoch/sequence, revisions, activation tick, RF metadata, and
+pipeline selection. A publication failure poisons later mutations while
+leaving identity, health, counters, and recovery control available. See
+`docs/PS_STATE_SNAPSHOT.md`.
+
 ## Backends and ownership
 
 `--mock` is deterministic and is used by unit and host-integration tests. The
@@ -43,10 +51,14 @@ work.
 
 ```sh
 make -C ps/control-daemon clean test
-ps/control-daemon/build/neptune-control-daemon --mock --unix /tmp/neptune.sock
+ps/control-daemon/build/neptune-control-daemon --mock \
+  --state-snapshot /tmp/neptune-state.snapshot \
+  --unix /tmp/neptune.sock
 ```
 
 Tests cover strict framing/CRC behavior, semantic length fuzzing, atomic
 revision and timestamp behavior, revision exhaustion, TX inhibit, line-rate
 stream validation, the read-only status-node contract, and fail-closed physical
-commits. These are source and mock tests, not evidence of validation on a P210.
+commits. Snapshot tests cover atomic RF/pipeline publication and a post-commit
+publication failure. These are source and mock tests, not evidence of
+validation on a P210.

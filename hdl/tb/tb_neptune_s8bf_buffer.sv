@@ -1,5 +1,6 @@
 `timescale 1ns/1ps
 module tb_neptune_s8bf_buffer;
+  logic busy;
   logic clk = 0;
   logic rst_n = 0;
   logic s_valid = 0;
@@ -8,11 +9,18 @@ module tb_neptune_s8bf_buffer;
   logic signed [15:0] s_q = 0;
   logic s_block_end = 0;
   logic s_flush_partial = 0;
+  logic [1:0] s_normalization_strategy = 1;
+  logic [2:0] s_headroom_bits = 1;
+  logic [15:0] s_attack_blocks = 0;
+  logic [15:0] s_release_blocks = 0;
   logic [63:0] s_source_timestamp = 100;
   logic [31:0] s_source_fraction_q32 = 0;
+  logic [10:0] s_source_phase_numerator = 0;
   logic s_discontinuity = 0;
   logic [31:0] s_config_revision = 7;
   logic [31:0] s_calibration_revision = 9;
+  logic [31:0] s_device_state_revision = 11;
+  logic [31:0] s_state_flags = 32'h200;
   logic m_valid;
   logic m_ready = 0;
   logic signed [7:0] m_i;
@@ -21,20 +29,29 @@ module tb_neptune_s8bf_buffer;
   logic m_block_end;
   logic signed [5:0] m_applied_power;
   logic signed [5:0] m_reconstruction_exponent;
+  logic [31:0] m_scale_numerator;
+  logic [31:0] m_scale_denominator;
+  logic [1:0] m_normalization_strategy;
+  logic [2:0] m_headroom_bits;
   logic [31:0] m_block_sample_count;
   logic [15:0] m_block_peak;
+  logic [31:0] m_block_peak_q16_16;
   logic [63:0] m_block_sum_squares;
+  logic [31:0] m_block_rms_q16_16;
   logic [31:0] m_block_clipping_count;
   logic [63:0] m_source_timestamp;
   logic [31:0] m_source_fraction_q32;
+  logic [10:0] m_source_phase_numerator;
   logic m_discontinuity;
   logic [31:0] m_config_revision;
   logic [31:0] m_calibration_revision;
+  logic [31:0] m_device_state_revision;
+  logic [31:0] m_state_flags;
   integer observed = 0;
   integer values [0:3];
 
   always #5 clk = ~clk;
-  neptune_s8bf_buffer #(.BLOCK_SAMPLES(4), .HEADROOM_BITS(1)) dut (.*);
+  neptune_s8bf_buffer #(.BLOCK_SAMPLES(4)) dut (.*);
 
   initial begin
     #100000;
@@ -49,6 +66,7 @@ module tb_neptune_s8bf_buffer;
       s_q = 0;
       s_block_end = final_sample;
       s_source_fraction_q32 = source_fraction;
+      s_source_phase_numerator = source_fraction[10:0];
       s_discontinuity = discontinuity;
       s_valid = 1;
       @(posedge clk); #1;
@@ -65,12 +83,17 @@ module tb_neptune_s8bf_buffer;
       if ($signed(m_i) !== values[observed] * 4 || $signed(m_q) !== 0)
         $fatal(1, "S8BF payload mismatch at %0d", observed);
       if (m_applied_power !== 2 || m_reconstruction_exponent !== -2 ||
+          m_scale_numerator !== 4 || m_scale_denominator !== 1 ||
+          m_normalization_strategy !== 1 || m_headroom_bits !== 1 ||
           m_block_sample_count !== 4 || m_block_peak !== 10 ||
-          m_block_sum_squares !== 250 || m_block_clipping_count !== 0 ||
+          m_block_peak_q16_16 !== (10 << 16) ||
+          m_block_sum_squares !== 250 || m_block_rms_q16_16 !== 518107 ||
+          m_block_clipping_count !== 0 ||
           m_source_timestamp !== 100 ||
-          m_source_fraction_q32 !== 32'h12345678 || !m_discontinuity ||
-          m_config_revision !== 7 ||
-          m_calibration_revision !== 9)
+          m_source_fraction_q32 !== 32'h12345678 ||
+          m_source_phase_numerator !== 11'h678 || !m_discontinuity ||
+          m_config_revision !== 7 || m_calibration_revision !== 9 ||
+          m_device_state_revision !== 11 || m_state_flags !== 32'h200)
         $fatal(1, "S8BF metadata mismatch");
       if ((observed == 0) !== m_block_start || (observed == 3) !== m_block_end)
         $fatal(1, "S8BF boundary mismatch");
@@ -90,7 +113,8 @@ module tb_neptune_s8bf_buffer;
     repeat (3) begin
       @(negedge clk);
       if (!m_valid || !m_block_start ||
-          m_source_fraction_q32 !== 32'h12345678 || !m_discontinuity)
+          m_source_fraction_q32 !== 32'h12345678 ||
+          m_source_phase_numerator !== 11'h678 || !m_discontinuity)
         $fatal(1, "S8BF metadata changed under backpressure");
     end
     @(posedge clk); #1; m_ready = 1;

@@ -321,3 +321,47 @@ All under `artifacts/`:
 - **RF calibration.** Nothing here is calibrated; all power figures are
   dBFS-relative. `hw_serial` is empty and `/proc/cpuinfo` Serial is all zeros,
   so no per-unit factory calibration data was found.
+
+---
+
+## 13. Runtime 2R2T experiment — partial success, negative result
+
+Attempted 2026-08-02 on the live unit, since the AD9361 driver exposes its
+device-tree properties as writable debugfs attributes.
+
+```
+echo 1 > /sys/kernel/debug/iio/iio:device1/adi,2rx-2tx-mode-enable
+echo 1 > /sys/kernel/debug/iio/iio:device1/initialize
+```
+
+**What worked.** The AD9361 genuinely reconfigured to 2R2T at the register
+level: `0x002` (TX enable/filter) moved `0x4C → 0xCC` and `0x003` (RX
+enable/filter) `0x5C → 0xDC`, i.e. bits [7:6] went from `01` (channel 1 only) to
+`11` (both channels) on both transmit and receive.
+
+**What did not.** Three things:
+
+1. `ad9361 spi0.0: Calibration TIMEOUT (0x5E, 0x80)` — the re-init did not
+   complete calibration. RSSI pinned at ~116 dB and captured IQ collapsed from
+   roughly ±1900 counts to ±287 with no recognisable stations, i.e. the receiver
+   was left uncalibrated and effectively deaf.
+2. The AXI ADC core still exposed only two channels. `CHAN_CNTRL` at `0x480`
+   and `0x4C0` stayed `0x00000000` and `scan_elements` still listed only
+   `in_voltage0_en`/`in_voltage1_en`.
+3. Unbinding and rebinding `cf_axi_adc` did not help — it re-probed and printed
+   `probed ADC AD9364 as MASTER` again. The channel count comes from the
+   converter's `chip_info`, which is fixed when the **phy** probes from the
+   device tree; the debugfs write changes chip registers but not that structure.
+
+Restoring `adi,2rx-2tx-mode-enable` to `0` and re-initialising put registers
+`0x002`/`0x003` back to `0x4C`/`0x5C`, but the capture path stayed broken
+(zero-length buffers) until a power cycle.
+
+**Conclusion: 2R2T must be enabled through the device tree at boot.** The
+runtime path reconfigures the radio without reconfiguring the channel plumbing
+around it, and leaves the receiver uncalibrated. The required change is small
+and is provided in `docs/live-unit/proposed/` — add
+`adi,2rx-2tx-mode-enable;` to the phy node and change the DAC core compatible
+from `adi,axi-ad9364-dds-6.00.a` to the AD9361 variant. Getting that device tree
+onto the board still needs either a working SD boot or a safe flash path, which
+is the open item in §12.

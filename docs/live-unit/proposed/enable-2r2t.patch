@@ -1,0 +1,19 @@
+--- docs/live-unit/extracted/board.dts	2026-08-02 19:00:28
++++ docs/live-unit/proposed/board-2r2t.dts	2026-08-02 19:01:36
+@@ -274,6 +274,7 @@
+ 				adi,tx-data-delay = <0x09>;
+ 				adi,swap-ports-enable;
+ 				adi,frequency-division-duplex-mode-enable;
++				adi,2rx-2tx-mode-enable;
+ 				adi,rx-rf-port-input-select = <0x00>;
+ 				adi,rx-rf-port-input-select-lock-enable;
+ 				adi,tx-rf-port-input-select = <0x00>;
+@@ -890,7 +891,7 @@
+ 		};
+ 
+ 		cf_ad9364_dac_core_0: cf-ad9361-dds-core-lpc@79024000 {
+-			compatible = "adi,axi-ad9364-dds-6.00.a";
++			compatible = "adi,axi-ad9361-dds-6.00.a";
+ 			reg = <0x79024000 0x1000>;
+ 			clocks = <0x17 0x0d>;
+ 			clock-names = "sampl_clk";

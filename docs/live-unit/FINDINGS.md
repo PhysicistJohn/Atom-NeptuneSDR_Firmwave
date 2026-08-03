@@ -148,30 +148,46 @@ a power cycle.
 
 ## Vendor firmware defects
 
-### 1. `fw_env.config` has the "wrong" erase size — and that is PROTECTIVE
+### 1. `fw_setenv` is unsafe on this unit — change the environment only over DFU
 
-Shipped as `/dev/mtd1 0x0000 0x20000 0x20000`, where the real erase block is
-`0x10000`. The mismatch makes every `fw_setenv` fail. **Do not correct it.**
+**Rule: never run `fw_setenv`. Use DFU.**
 
-The reason is defect 2 below. Linux cannot read `mtd1` correctly either: the
-128 KiB environment holds **51 variables** (all the ADI boot scripts —
-`adi_loadvals`, `qspiboot`, `modeboot`), but `fw_printenv` sees only ~14,
-because the read returns roughly 399 usable bytes and the rest as `0xFF`.
+The U-Boot environment is a single 128 KiB region holding **51 variables**,
+including every ADI boot script (`adi_loadvals`, `adi_loadvals_pluto`,
+`qspiboot`, `ramboot_verbose`, `dfu_sf`, `read_sf`). Linux cannot read it: the
+`spi-nor` fault below truncates `mtd1` so `fw_printenv` exposes only ~14–19
+variables and the rest reads as `0xFF`.
 
-`fw_setenv` is a read-modify-write. With the vendor's geometry it fails and
-nothing is lost. With the geometry "fixed" it **succeeds at writing the
-truncated view back**, destroying the boot scripts and leaving the board
-unbootable with `bootcmd=run $modeboot` and no `modeboot` defined.
+`fw_setenv` is a read-modify-write. It reads that truncated view, adds the
+variable, and writes it back — **destroying the boot scripts**. The board then
+fails to boot, because `bootcmd=run $modeboot` has no `modeboot` to run.
 
-This was learned the hard way: correcting the geometry appeared to be the
-breakthrough that unblocked persistence, and it silently caused three separate
-non-boots that were misdiagnosed at the time as the *settings* being rejected
-(`fit_config=config@8`, `attr_name`, and a bare canary write). In every case it
-was the environment being destroyed by the act of writing.
+The vendor also ships `/etc/fw_env.config` with a mismatched erase size
+(`0x20000` declared, `0x10000` actual). **This does not protect you.**
+`fw_setenv` succeeds and corrupts the environment with either geometry; an
+earlier revision of this document claimed otherwise and was wrong.
 
-**Rule: on this unit, change the U-Boot environment only over DFU.**
-Recovery is `dfu-util -a 3 -D uboot-env.dfu` from a known-good image; a valid
-environment has a CRC-32 over the whole 128 KiB and 51 variables.
+Symptoms of a corrupted environment: `fw_printenv | wc -l` well under 51 with a
+freshly restored image, or a board that ran fine until the next power cycle
+(the running system holds the pre-corruption copy in memory).
+
+Recovery, about a minute:
+
+```sh
+# hold the USER BUTTON while applying power to enter DFU
+dfu-util -a 3 -D uboot-env.dfu      # a known-good 128 KiB environment image
+dfu-util -a 3 -U verify.dfu         # read back and compare hashes
+dfu-util -a 0 -e                    # detach and boot
+```
+
+A valid image has a CRC-32 over the whole 128 KiB and 51 variables. Verify by
+hash against a known-good copy, never by writing a test variable.
+
+A guard is installed in `/mnt/jffs2/autorun.sh`: at boot it replaces
+`/usr/sbin/fw_setenv` with a stub that refuses. Note `fw_setenv` ships as a
+**symlink to `fw_printenv`**, so the guard replaces the symlink rather than
+writing through it — writing through it would destroy `fw_printenv`, which is
+read-only and genuinely useful.
 
 ### 2. SPI-NOR extended addressing fails — Linux misreads the flash
 
@@ -236,9 +252,9 @@ Installed and verified across cold boots: an SSH public key appended to
 `authorized_keys` with `keys.md5` regenerated. Result is passwordless key SSH
 with no console intervention. This is the vendor's own mechanism, not a hack.
 
-`autorun.sh` deliberately contains **only a warning comment**. An earlier
-version reapplied the `fw_env.config` "fix" on every boot; that is exactly the
-footgun described above and it was removed.
+`autorun.sh` installs the `fw_setenv` guard described above. An earlier
+version instead reapplied an `fw_env.config` "fix" on every boot, which armed the
+hazard described above; it was removed.
 
 Note this is also where the vendor's changed root password persists, which is
 why the factory default no longer works.
@@ -294,6 +310,84 @@ Now moot: DFU provides both flash access and recovery.
 known-good data cable. Either its bridge chip is unpopulated, or it is wired to
 the Zynq's second USB controller `usb@e0003000`, which the device tree marks
 `status = "disabled"`. Unresolved, and no longer on the critical path.
+
+---
+
+## Proposed next steps
+
+Ordered by value per unit of risk. Everything below is now cheap to attempt
+because DFU gives a verified one-minute recovery from any state.
+
+### 1. Work out what `adi_hwref` keys off  (no hardware risk)
+
+This is the gate on 2×2. `adi_hwref` is a compiled-in U-Boot command that
+determines the board revision and overrides `fit_config` — proven by setting
+`fit_config=config@8` and still booting the Rev.B tree. If it can be made to
+report Rev.C, the vendor's own `fdt@3` gives full 2R2T with no patching at all.
+
+Disassemble it in `boot.dfu`. It is ARM, and the surrounding strings
+(`determine pluto/m2k hw revision`, `PlutoRevA`) locate it. Look for what it
+reads: an I2C EEPROM, a GPIO strap, or an environment variable such as
+`PlutoRevA`. If it is an environment variable, this becomes a one-line DFU
+change.
+
+### 2. Try the `attr_name` hook properly  (low risk, DFU-reversible)
+
+`adi_loadvals_pluto` applies `fdt set <phy-node> ${attr_name} ${attr_val}`
+**ungated by revision**, and `attr_val` passes validation when set to
+`ad9361`. Since the kernel tests only property *presence*, that should add
+`adi,2rx-2tx-mode-enable` to the Rev.B tree.
+
+This was attempted once and the board did not return, but the environment was
+being corrupted by `fw_setenv` at the time, so the hook itself is **untested
+rather than disproven**. Retry by writing the environment over DFU.
+
+Expected outcome is partial: RX gains two channels, TX stays single, because
+the only U-Boot hook touching the DAC compatible sets it the wrong way. Useful,
+not complete — which is why step 1 outranks it.
+
+### 3. Validate 2×2 end to end
+
+Once either route lands: `cf-ad9361-lpc` should expose `voltage0..3`,
+`CHAN_CNTRL` at `0x480`/`0x4C0` should go non-zero, and two genuinely
+independent receive streams should be capturable. Both RX ports have antennas
+fitted. Do not accept four enumerated IIO channels as proof on their own.
+
+### 4. Build a modified FIT  (now safe)
+
+The FIT has **no hash nodes**, so images can be replaced without integrity
+fix-ups, and `dfu-util -a 1 -D` writes the whole firmware partition through
+U-Boot's working SPI driver. With a verified backup in hand this is reversible.
+That opens up a corrected device tree, a patched kernel, or a rebuilt rootfs
+with the SSH key baked in.
+
+Fix the `spi-nor` driver here too: the kernel `.config` is captured in
+`extracted/kernel-config.txt`, and correcting extended addressing for the
+`w25q256` would remove the root cause behind most of this document.
+
+### 5. The FFT block
+
+`0x7C450000` decodes to nothing and is free. The HDL project to build from is
+named in the vendor diagnostic: `dev_prj_2018_r1-1854-g1978d-dirty`. Needs
+Vivado, which is not on the current host. Note the measured host ceiling —
+19.3 MB/s against 245.8 MB/s for real-time — is the reason this block exists.
+
+### Not worth pursuing
+
+- **SD boot.** Never booted across two cards; the community bundle's fit to this
+  board was never established. DFU supersedes it for both flash access and
+  recovery.
+- **The "UART USB" connector.** Never enumerated with a known-good cable. Either
+  its bridge is unpopulated or it is wired to `usb@e0003000`, which the device
+  tree marks disabled. No longer on the critical path.
+
+### Standing rules for this unit
+
+1. Never run `fw_setenv`. Change the environment over DFU.
+2. Treat every Linux-side flash read as truncated until proven otherwise.
+3. Verify a guard by inspecting it, never by triggering the hazard.
+4. Software reboots frequently land in DFU (`gpio input 14`); that is recovery,
+   not a crash.
 
 ---
 

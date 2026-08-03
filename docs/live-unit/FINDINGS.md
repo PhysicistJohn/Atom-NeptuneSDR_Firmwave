@@ -148,20 +148,30 @@ a power cycle.
 
 ## Vendor firmware defects
 
-### 1. `fw_env.config` has the wrong erase size — breaks all persistence
+### 1. `fw_env.config` has the "wrong" erase size — and that is PROTECTIVE
 
-Shipped as `/dev/mtd1 0x0000 0x20000 0x20000`; the real erase block is
-**`0x10000`**. Reads work, so `fw_printenv` looks healthy and masks the fault,
-but every `fw_setenv` fails silently. This single wrong number caused:
-`config.txt` settings reverting, the RNDIS→NCM switch never applying, the
-`FAILED_INVALID_UBOOT_ENV` marker, and **DFU being unable to start** because
-`dfu_alt_info` could never be written.
+Shipped as `/dev/mtd1 0x0000 0x20000 0x20000`, where the real erase block is
+`0x10000`. The mismatch makes every `fw_setenv` fail. **Do not correct it.**
 
-Fix (a ramdisk file, no flash write):
+The reason is defect 2 below. Linux cannot read `mtd1` correctly either: the
+128 KiB environment holds **51 variables** (all the ADI boot scripts —
+`adi_loadvals`, `qspiboot`, `modeboot`), but `fw_printenv` sees only ~14,
+because the read returns roughly 399 usable bytes and the rest as `0xFF`.
 
-```sh
-printf '/dev/mtd1\t0x0000\t0x20000\t0x10000\n' > /etc/fw_env.config
-```
+`fw_setenv` is a read-modify-write. With the vendor's geometry it fails and
+nothing is lost. With the geometry "fixed" it **succeeds at writing the
+truncated view back**, destroying the boot scripts and leaving the board
+unbootable with `bootcmd=run $modeboot` and no `modeboot` defined.
+
+This was learned the hard way: correcting the geometry appeared to be the
+breakthrough that unblocked persistence, and it silently caused three separate
+non-boots that were misdiagnosed at the time as the *settings* being rejected
+(`fit_config=config@8`, `attr_name`, and a bare canary write). In every case it
+was the environment being destroyed by the act of writing.
+
+**Rule: on this unit, change the U-Boot environment only over DFU.**
+Recovery is `dfu-util -a 3 -D uboot-env.dfu` from a known-good image; a valid
+environment has a CRC-32 over the whole 128 KiB and 51 variables.
 
 ### 2. SPI-NOR extended addressing fails — Linux misreads the flash
 
@@ -223,9 +233,12 @@ consume it:
 - `etc/init.d/S98autostart` sources `/mnt/jffs2/autorun.sh` on every boot.
 
 Installed and verified across cold boots: an SSH public key appended to
-`authorized_keys` with `keys.md5` regenerated, and `autorun.sh` reapplying the
-`fw_env.config` fix. Result is passwordless key SSH and working `fw_setenv` with
-no console intervention. This is the vendor's own mechanism, not a hack.
+`authorized_keys` with `keys.md5` regenerated. Result is passwordless key SSH
+with no console intervention. This is the vendor's own mechanism, not a hack.
+
+`autorun.sh` deliberately contains **only a warning comment**. An earlier
+version reapplied the `fw_env.config` "fix" on every boot; that is exactly the
+footgun described above and it was removed.
 
 Note this is also where the vendor's changed root password persists, which is
 why the factory default no longer works.

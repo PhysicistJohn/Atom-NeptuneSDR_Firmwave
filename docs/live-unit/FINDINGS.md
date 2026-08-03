@@ -410,3 +410,61 @@ Vivado, which is not on the current host. Note the measured host ceiling —
 If the unit will not boot: **hold the user button while applying power** to
 enter DFU, then restore with `dfu-util -a <n> -D <file>` from the verified
 images above. `uboot-env.dfu` alone reverts any environment change.
+
+
+---
+
+## 14. Later findings — the FIT is the right lever
+
+Recorded after the sections above, and they supersede parts of §13.
+
+**2×2 was achieved and measured.** Patching `fdt@2` inside the FIT and writing it
+with `dfu-util -a 1` produced, from the board's own diagnostic report:
+
+```
+adi,2rx-2tx-mode-enable value: 1
+cf-ad9361-lpc: 4 channels found
+    voltage0..voltage3   (input, le:S12/16>>0)
+probed DDS AD9361
+```
+
+Four receive channels and the two-channel DAC driver. This confirms §1: the
+fabric had four ADC and four DAC channels all along.
+
+**The FIT is the correct mechanism, not the environment.** Six attempts to reach
+2×2 through the U-Boot environment all failed — `fit_config` is overwritten by
+`adi_hwref` from an XADC strap, `attr_name`/`attr_val` never applied, and
+`fdt set` cannot *create* a property in a full FDT blob (it can only modify an
+existing one, which is why the DAC `compatible` edit worked and the boolean did
+not). Patching the device tree that is *already selected* sidesteps all of it.
+The FIT has no hash nodes, so a rebuilt image needs no integrity fix-ups.
+
+**`dfu_sf` silently runs `env save` after every `alt=1` write.** So a firmware
+write also rewrites the environment from whatever U-Boot holds in memory. Any
+experiment that changes both the FIT and the environment is therefore
+uncontrolled — a mistake made repeatedly here. Change one at a time.
+
+**`fw_printenv` output is fabricated.** The truncated `mtd1` read fails its CRC
+check and the tool falls back to compiled-in defaults, which is why it reports
+`bootcmd=bootp; ... root=/dev/nfs` (stock upstream U-Boot, unrelated to this
+board) and variables such as `ipaddr_eth` that do **not** exist in the real
+51-variable environment. Never treat its output as board state.
+
+**`ipaddr_eth` is absent from the real environment**, and `S40network` has no
+fallback for it, so `eth0` can come up unconfigured after an environment rewrite.
+The durable fix is a static address from `/mnt/jffs2/autorun.sh`, which does not
+depend on the flash environment at all.
+
+**Recovery held throughout.** Every bad image dropped the board into DFU via the
+`|| run dfu_sf` fallback, and restoring the pristine `firmware.dfu` plus
+`uboot-env.dfu` returned it to a byte-exact vendor baseline that boots with
+networking. `mtd0` was never written.
+
+## 15. Vivado is usable on this Mac
+
+Vivado 2026.1 runs in an aarch64 Lima VM under Rosetta. The `std::stoi` crash
+that previously suggested a native x86 host is required affects **non-project
+mode only** — it reproduces on a two-line multiplier, and synthesis always
+completes before the throw. Using `launch_runs` + `open_run` avoids it, and the
+pipelined FFT engine reproduces exactly: 38 RAMB36, 4 DSP48E1, 368 FF,
+WNS -4.319 ns at 5 ns. See `Atom-NeptuneSDR-Twin/cosim/operator-rtl/synth/RESULTS.md`.

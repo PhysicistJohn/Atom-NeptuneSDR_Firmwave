@@ -139,7 +139,7 @@
     "port": 55000,
     "default_destination": "10.0.2.2:55000",
     "max_datagram_bytes": 65507,
-    "transport_note": "guest-originated datagrams to the slirp gateway alias 10.0.2.2 reach a host socket bound to the port; no inbound hostfwd is required"
+    "transport_note": "guest-originated datagrams to the slirp gateway alias 10.0.2.2 reach a host socket bound to the port; no inbound hostfwd is required. Datagrams must stay within the 1500-byte Ethernet MTU: slirp drops IP-fragmented UDP, so the default sample count keeps a worst-case header (base + RF_STATE + DISCONTINUITY + PAYLOAD_CRC) plus payload unfragmented"
   },
   "stream": {
     "stream_id": 1,
@@ -152,7 +152,7 @@
       "calibration": 0,
       "device_state": 0
     },
-    "default_samples_per_datagram": 1440,
+    "default_samples_per_datagram": 160,
     "default_ring_bytes": 16777216,
     "progress_log_interval_datagrams": 1024
   },

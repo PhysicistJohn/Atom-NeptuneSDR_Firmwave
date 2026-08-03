@@ -68,7 +68,7 @@
 
 #define IQ_UDP_PORT                55000U
 #define IQ_DEST_DEFAULT            "10.0.2.2:55000"
-#define IQ_SAMPLES_DEFAULT         1440U
+#define IQ_SAMPLES_DEFAULT         160U
 #define IQ_STREAM_ID               UINT32_C(1)
 #define IQ_SAMPLE_RATE_HZ          UINT32_C(61440000)
 #define IQ_RF_BANDWIDTH_HZ         UINT32_C(50000000)

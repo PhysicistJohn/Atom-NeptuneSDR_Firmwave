@@ -214,8 +214,9 @@ def load_raw_stream(path: Optional[Path] = None) -> Mapping[str, object]:
     _require(stream.get("stream_id") == 1, "stream id must be 1")
     _require(stream.get("sequence_start") == 0, "sequence must start at 0")
     _require(
-        stream.get("default_samples_per_datagram") == 1440,
-        "default samples per datagram must be 1440",
+        stream.get("default_samples_per_datagram") == 160,
+        "default samples per datagram must be 160 (MTU-safe: slirp drops "
+        "IP-fragmented UDP)",
     )
 
     guest = value.get("guest_program")

@@ -277,7 +277,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "iq_udp_port": 55000,
                 "iq_default_destination": "10.0.2.2:55000",
                 "formats": ["S16", "S12P"],
-                "default_samples_per_datagram": 1440,
+                "default_samples_per_datagram": 160,
                 "linux_mem_limit": "384M",
                 "streamer_sha256": _sha(args.iq_streamer),
                 "baked_env": iq_env,

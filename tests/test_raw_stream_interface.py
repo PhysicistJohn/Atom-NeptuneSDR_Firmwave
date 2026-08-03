@@ -52,7 +52,10 @@ class RawStreamSpecTests(unittest.TestCase):
         self.assertEqual(spec["sample_formats"]["S12P"]["stride_bytes"], 3)
         self.assertEqual(spec["udp"]["port"], 55000)
         self.assertEqual(spec["stream"]["stream_id"], 1)
-        self.assertEqual(spec["stream"]["default_samples_per_datagram"], 1440)
+        # 160 keeps a worst-case datagram (base header + RF_STATE +
+        # DISCONTINUITY + PAYLOAD_CRC + payload) inside a 1500-byte MTU:
+        # slirp (and stock GbE) drop IP-fragmented UDP.
+        self.assertEqual(spec["stream"]["default_samples_per_datagram"], 160)
         self.assertIsInstance(raw_stream_sha256(), str)
 
     def test_s16_and_s12p_golden_vectors_match_published_wire_bytes(self):

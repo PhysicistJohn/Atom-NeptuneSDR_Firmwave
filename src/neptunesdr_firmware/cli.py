@@ -13,6 +13,7 @@ from .errors import FirmwareError
 from .interface import interface_path, interface_sha256, load_interface
 from .locks import lock_summary, validate_firmware_lock
 from .provenance import source_identity
+from .raw_stream import load_raw_stream, raw_stream_path, raw_stream_sha256
 from .version import __version__
 from .xsa import validate_xsa
 
@@ -32,6 +33,10 @@ def build_parser() -> argparse.ArgumentParser:
     interface = commands.add_parser("interface", help="show the canonical Twin/Firmware interface")
     interface.add_argument("--path", type=Path)
     interface.add_argument("--json", action="store_true")
+
+    raw_stream = commands.add_parser("raw-stream", help="show the raw IQ (NEDP/UDP) stream interface")
+    raw_stream.add_argument("--path", type=Path)
+    raw_stream.add_argument("--json", action="store_true")
 
     source = commands.add_parser("source-identity", help="identify the exact Firmware source state")
     source.add_argument("--root", type=Path)
@@ -72,6 +77,17 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("flashable=no")
                 print("sha256=%s" % interface_sha256(args.path))
                 print("path=%s" % interface_path(args.path))
+            return 0
+        if args.command == "raw-stream":
+            value = dict(load_raw_stream(args.path))
+            if args.json:
+                _json(value)
+            else:
+                print("schema=%s" % value["schema"])
+                print("profile=%s" % value["profile"])
+                print("flashable=no")
+                print("sha256=%s" % raw_stream_sha256(args.path))
+                print("path=%s" % raw_stream_path(args.path))
             return 0
         if args.command == "source-identity":
             value = source_identity(args.root)

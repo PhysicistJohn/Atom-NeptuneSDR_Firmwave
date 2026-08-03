@@ -1,0 +1,206 @@
+{
+  "schema": "neptunesdr.p210-raw-stream-interface/v1",
+  "profile": "qemu-development",
+  "flashable": false,
+  "purpose": "Raw IQ egress contract for the Neptune Edge v1 (NEDP/UDP) development runtime. Complementary to p210-firmware-interface-v1.json (which pins the FFT/NSFT seam and remains authoritative for that path); this spec adds a raw-sample stream and changes nothing in v1.",
+  "protocol": {
+    "name": "Neptune Edge v1 data plane (NEDP)",
+    "magic": "NEDP",
+    "protocol_version": 1,
+    "header_bytes": 64,
+    "header_struct": "<4sBBBBIIQQIHHIIIIII",
+    "header_fields": [
+      "magic",
+      "protocol_version",
+      "header_words",
+      "packet_type",
+      "sample_format",
+      "flags",
+      "stream_id",
+      "sequence_number",
+      "sample_timestamp",
+      "sample_count",
+      "channel_mask",
+      "extension_count",
+      "payload_length",
+      "configuration_revision",
+      "calibration_revision",
+      "discontinuity_revision",
+      "device_state_revision",
+      "header_crc32c"
+    ],
+    "header_crc_offset": 60,
+    "header_crc_rule": "CRC-32C (Castagnoli, reflected polynomial 0x82F63B78, init and final XOR 0xFFFFFFFF) over header_words * 4 bytes — the base header plus all extensions — computed with the CRC field zeroed, stored little-endian at offset 60.",
+    "typed_extension_header_struct": "<HHI",
+    "extension_order": "unique strictly ascending type codes",
+    "endianness": "little"
+  },
+  "packet_types": {
+    "raw_iq": {
+      "code": 1,
+      "rules": [
+        "RF_STATE extension mandatory",
+        "calibration_revision == 0",
+        "RF_STATE sample_rate_hz == 61440000"
+      ]
+    }
+  },
+  "sample_formats": {
+    "S16": {
+      "code": 1,
+      "stride_bytes": 4,
+      "slot": "<hh",
+      "adc_significant_bits": 12,
+      "description": "signed 12-bit ADC codes carried untransformed in signed 16-bit little-endian slots (le:S12/16>>0 DMA bytes pass through as-is)"
+    },
+    "S12P": {
+      "code": 2,
+      "stride_bytes": 3,
+      "packing": "word = (i & 0xFFF) | ((q & 0xFFF) << 12); emitted little-endian as word & 0xFF, (word >> 8) & 0xFF, (word >> 16) & 0xFF",
+      "adc_significant_bits": 12,
+      "description": "two 12-bit signed codes bit-packed into three bytes per complex sample (25% wire reduction)"
+    }
+  },
+  "payload": {
+    "formula": "sample_count * popcount(channel_mask) * stride",
+    "channel_mask": {
+      "rx1": "0x1",
+      "rx2": "0x2",
+      "dual_rx": "0x3"
+    },
+    "interleaving": "time-major; for each sample, channels in ascending channel_mask bit order; scan-frame order RX1_I, RX1_Q, RX2_I, RX2_Q"
+  },
+  "extensions": {
+    "RF_STATE": {
+      "code": 1,
+      "bytes": 48,
+      "struct": "<QIIiiiiBBBBI",
+      "fields": [
+        "center_frequency_hz",
+        "sample_rate_hz",
+        "rf_bandwidth_hz",
+        "rx1_gain_mdb",
+        "rx2_gain_mdb",
+        "digital_gain_q16_16",
+        "temperature_mc",
+        "rx1_gain_mode",
+        "rx2_gain_mode",
+        "pll_lock_mask",
+        "channel_mask",
+        "device_flags"
+      ],
+      "guest_values": {
+        "rx1_gain_mdb": 0,
+        "rx2_gain_mdb": 0,
+        "digital_gain_q16_16": 65536,
+        "temperature_mc": 0,
+        "rx1_gain_mode": 0,
+        "rx2_gain_mode": 0,
+        "pll_lock_mask": 0,
+        "device_flags": 0
+      }
+    },
+    "DISCONTINUITY": {
+      "code": 4,
+      "bytes": 32,
+      "struct": "<HHIQQ",
+      "fields": [
+        "reason",
+        "action",
+        "lost_input_samples",
+        "last_good_timestamp",
+        "first_valid_timestamp"
+      ],
+      "flag_bit": 1,
+      "pairing": "DISCONTINUITY flag and DISCONTINUITY extension must appear together",
+      "rule": "first_valid_timestamp == header sample_timestamp of the carrying datagram",
+      "guest_reason": {
+        "name": "FIFO_OVERFLOW",
+        "code": 2
+      }
+    },
+    "PAYLOAD_CRC": {
+      "code": 255,
+      "bytes": 16,
+      "struct": "<II",
+      "fields": [
+        "payload_crc32c",
+        "reserved"
+      ],
+      "flag_bit": 256
+    }
+  },
+  "flags": {
+    "DISCONTINUITY": 1,
+    "OVERFLOW": 32,
+    "PAYLOAD_CRC_PRESENT": 256
+  },
+  "udp": {
+    "port": 55000,
+    "default_destination": "10.0.2.2:55000",
+    "max_datagram_bytes": 65507,
+    "transport_note": "guest-originated datagrams to the slirp gateway alias 10.0.2.2 reach a host socket bound to the port; no inbound hostfwd is required"
+  },
+  "stream": {
+    "stream_id": 1,
+    "sequence_start": 0,
+    "sample_rate_hz": 61440000,
+    "rf_bandwidth_hz": 50000000,
+    "timestamp": "ADC frame ticks: stream-relative index of the first delivered sample in the datagram; lost samples advance the cursor and are covered by the DISCONTINUITY mechanism",
+    "revisions": {
+      "configuration": 0,
+      "calibration": 0,
+      "device_state": 0
+    },
+    "default_samples_per_datagram": 1440,
+    "default_ring_bytes": 16777216,
+    "progress_log_interval_datagrams": 1024
+  },
+  "guest_program": {
+    "source": "firmware/neptune_iq_streamer.c",
+    "toolchain": "zig-0.14.1",
+    "target": "arm-linux-musleabihf",
+    "cpu": "cortex_a9",
+    "static": true,
+    "iio_control_device": "ad9361-phy",
+    "iio_capture_device": "cf-ad9361-lpc",
+    "linux_memory_limit": "384M",
+    "notes": "the raw path reserves no fixed DDR window and never touches /dev/mem; mem=384M is retained for harness parity with the FFT runtime"
+  },
+  "banner": {
+    "prefix": "NEPTUNE_IQ",
+    "ready": "NEPTUNE_IQ ready dest=<ip:port> format=<s16|s12p> channels=<n> samples=<n> input=iio-dmac-raw",
+    "policy": "NEPTUNE_IQ stream-id=1 timestamp=adc-frame-ticks revisions=config=0,cal=0,state=0"
+  },
+  "golden_payload_vectors": {
+    "provenance": "Neptune Edge v1 golden vectors published in this repository's history at commit fbfc901 (protocol/golden/neptune_edge_v1_vectors.json); values copied verbatim so both repos stay byte-anchored without importing each other",
+    "iq_payload_s16": {
+      "samples": [
+        [-2048, 2047],
+        [-1, 0],
+        [1, -1],
+        [1024, -1024]
+      ],
+      "wire_hex": "00f8ff07ffff00000100ffff000400fc",
+      "bytes": 16,
+      "sha256": "9e2fb30bccefbf2945cf83f90c2fa5f1a97afb7f4019085e7a7703b5ee4ae050"
+    },
+    "iq_payload_s12p": {
+      "samples": [
+        [-2048, 2047],
+        [-1, 0],
+        [1, -1],
+        [1024, -1024]
+      ],
+      "wire_hex": "00f87fff0f0001f0ff0004c0",
+      "bytes": 12,
+      "sha256": "8ff0f6f4ed5201200ca92a9792032888ef16cd17cc6c6c6403ba6339238db9ca"
+    },
+    "dma_overrun_discontinuity": {
+      "description": "full 96-byte header+extension anchor packet (PacketType.DISCONTINUITY, DISCONTINUITY extension, reason DMA_OVERRUN=3, action 2, lost_input_samples 0xFFFFFFFF, discontinuity_revision 1)",
+      "wire_hex": "4e45445001180a00a1000000040302010a0000000000000078563512000000000000000003000100000000000800000003000000010000000c000000102a5955040008000000000003000200ffffffffdc463512000000007856351200000000",
+      "bytes": 96,
+      "sha256": "4a36652a7df39ad19530438112bfeecfa77064b08ac86205fe7516be0f426229"
+    }
+  }
+}

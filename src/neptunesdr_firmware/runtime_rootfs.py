@@ -1151,6 +1151,31 @@ exec /usr/bin/neptune-fft-streamer
 """
 
 
+QEMU_IQ_RUNTIME_INIT = b"""#!/bin/sh
+/bin/mount -t devtmpfs devtmpfs /dev
+/bin/mount -t proc proc /proc
+/bin/mount -t sysfs sysfs /sys
+if (exec 0</dev/console) 2>/dev/null; then
+    exec 0</dev/console
+    exec 1>/dev/console
+    exec 2>/dev/console
+fi
+/sbin/ifconfig lo 127.0.0.1 up
+/sbin/ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
+/sbin/route add default gw 10.0.2.2
+echo -n 'NEPTUNE_RUNTIME cpu-online='
+/bin/cat /sys/devices/system/cpu/online
+echo 'NEPTUNE_RUNTIME network=10.0.2.15'
+echo 'NEPTUNE_RUNTIME tcp-iiod-start=30431'
+/usr/sbin/iiod -D -p 30431 &
+if [ -f /etc/neptune-iq.env ]; then
+    . /etc/neptune-iq.env
+fi
+echo 'NEPTUNE_RUNTIME iq-streamer-exec=55000'
+exec /usr/bin/neptune-iq-streamer
+"""
+
+
 def build_iiod_probe_rootfs(
     source: Union[str, os.PathLike[str]],
     destination: Union[str, os.PathLike[str]],
@@ -1267,6 +1292,95 @@ def build_qemu_fft_runtime_rootfs(
     return _atomic_copy(Path(destination), patched.to_gzip())
 
 
+IQ_ENV_ALLOWED_KEYS = (
+    "NEPTUNE_IQ_DEST",
+    "NEPTUNE_IQ_FORMAT",
+    "NEPTUNE_IQ_SAMPLES",
+    "NEPTUNE_IQ_CHANNELS",
+    "NEPTUNE_IQ_PAYLOAD_CRC",
+    "NEPTUNE_IQ_RING_BYTES",
+)
+
+
+def build_qemu_iq_runtime_rootfs(
+    source: Union[str, os.PathLike[str]],
+    streamer: Union[str, os.PathLike[str]],
+    destination: Union[str, os.PathLike[str]],
+    iq_env: Optional[Mapping[str, str]] = None,
+) -> Path:
+    """Add the static ARM raw-IQ streamer and make it the guest service.
+
+    The released rootfs remains a separate content-addressed input.  This
+    derived image runs the released ``iiod`` for control-plane parity and the
+    explicitly supplied ARM EABI5 static executable for the IIO-DMAC -> Linux
+    IIO buffer -> SPSC ring -> Neptune Edge v1 (NEDP/UDP) raw data plane.
+    The raw path reserves no fixed DDR window and never touches ``/dev/mem``;
+    the launch command keeps Linux limited to 384 MiB solely for harness
+    parity with the FFT runtime.
+
+    ``iq_env`` optionally supplies NEPTUNE_IQ_* knobs as an ``/etc/neptune-iq.env``
+    file that the init script sources immediately before exec'ing the streamer.
+    """
+
+    streamer_path = Path(streamer)
+    executable = streamer_path.read_bytes()
+    elf = ELF32ARM(executable)
+    if elf.eabi_version != 5 or elf.float_abi != "hard":
+        raise FirmwareFormatError("IQ streamer is not ARM EABI5 hard-float")
+    if elf.interpreter is not None or elf.needed:
+        raise FirmwareFormatError("IQ streamer must be statically linked")
+
+    env_lines = []
+    if iq_env:
+        for key in iq_env:
+            if key not in IQ_ENV_ALLOWED_KEYS:
+                raise FirmwareFormatError(
+                    "IQ runtime env key is not a streamer knob: %s" % key
+                )
+            value = iq_env[key]
+            if "'" in str(value) or "\n" in str(value):
+                raise FirmwareFormatError(
+                    "IQ runtime env value is not shell-safe for %s" % key
+                )
+            env_lines.append("%s='%s'" % (key, value))
+
+    archive = NewcArchive.from_gzip(Path(source).read_bytes())
+    if archive.contains("usr/bin/neptune-iq-streamer"):
+        raise FirmwareFormatError("rootfs already contains an IQ streamer")
+    inode = max((entry.inode for entry in archive.entries), default=0) + 1
+    program = CpioEntry(
+        name="usr/bin/neptune-iq-streamer",
+        inode=inode,
+        mode=0o100755,
+        uid=0,
+        gid=0,
+        nlink=1,
+        mtime=0,
+        data=executable,
+    )
+    patched = archive.added(program)
+    if env_lines:
+        inode += 1
+        env_entry = CpioEntry(
+            name="etc/neptune-iq.env",
+            inode=inode,
+            mode=0o100644,
+            uid=0,
+            gid=0,
+            nlink=1,
+            mtime=0,
+            data=("\n".join(env_lines) + "\n").encode("utf-8"),
+        )
+        patched = patched.added(env_entry)
+    current_mode = archive.entry("init").mode
+    patched = patched.replaced(
+        "init",
+        QEMU_IQ_RUNTIME_INIT,
+        mode=current_mode | 0o111,
+    )
+    return _atomic_copy(Path(destination), patched.to_gzip())
+
+
 __all__ = [
     "CpioEntry",
     "ELF32ARM",
@@ -1278,6 +1392,7 @@ __all__ = [
     "QEMU_TCP_IIOD_SERVICE",
     "QEMU_TCP_PROBE_INIT",
     "QEMU_FFT_RUNTIME_INIT",
+    "QEMU_IQ_RUNTIME_INIT",
     "RootfsAudit",
     "RuntimeCandidate",
     "audit_pluto_rootfs",
@@ -1287,6 +1402,7 @@ __all__ = [
     "build_qemu_tcp_rootfs",
     "build_qemu_tcp_probe_rootfs",
     "build_qemu_fft_runtime_rootfs",
+    "build_qemu_iq_runtime_rootfs",
     "combine_runtime_artifacts",
     "prepare_p210_runtime",
 ]

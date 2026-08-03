@@ -24,6 +24,7 @@ class SourceBoundaryTests(unittest.TestCase):
         source = (ROOT / "scripts" / "build_bundle.sh").read_text(encoding="utf-8")
         stages = (
             "build_guest_fft.sh",
+            "build_guest_iq.sh",
             "fetch_firmware.py",
             "test_firmware.py",
             "validate-xsa",
@@ -32,6 +33,7 @@ class SourceBoundaryTests(unittest.TestCase):
         positions = [source.index(stage) for stage in stages]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("--fft-streamer", source)
+        self.assertIn("--iq-streamer", source)
 
     def test_executable_tooling_has_no_flash_write_path(self):
         payload = "\n".join(
@@ -46,6 +48,7 @@ class SourceBoundaryTests(unittest.TestCase):
     def test_interface_and_runtime_locks_are_valid_json_objects(self):
         paths = (
             ROOT / "specs" / "p210-firmware-interface-v1.json",
+            ROOT / "specs" / "p210-raw-stream-interface-v1.json",
             ROOT / "src" / "neptunesdr_firmware" / "data" / "firmware-lock.json",
             ROOT / "src" / "neptunesdr_firmware" / "data" / "runtime-lock.json",
         )

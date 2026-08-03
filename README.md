@@ -104,6 +104,28 @@ USB or block devices. See [the FFT ABI](docs/P210_FFT_ABI.md),
 [provenance boundary](docs/PROVENANCE.md), and the
 [vendor-material request](scripts/request_vendor_materials.md).
 
+## Raw IQ development runtime
+
+Alongside the FFT path, this repo builds a second guest: a raw-IQ streamer
+(`firmware/neptune_iq_streamer.c`) that emits Neptune Edge v1 (NEDP) UDP
+datagrams — S16 zero-transform pass-through by default, or S12P 3-byte
+bit-packed samples as the wire-efficient option. It is assembled into
+`qemu-iq-runtime.cpio.gz` by `scripts/build_guest_iq.sh` +
+`scripts/prepare_runtime.py --iq-streamer`, and its wire contract is pinned by
+[`specs/p210-raw-stream-interface-v1.json`](specs/p210-raw-stream-interface-v1.json)
+with the same constants-parity discipline as the FFT interface.
+
+| contact | value |
+| --- | --- |
+| transport | UDP, guest sends to `10.0.2.2:55000` (slirp gateway ⇒ host) |
+| formats | S16 (4 B/complex, zero-copy scatter-gather) / S12P (3 B/complex) |
+| stream | id 1, sequence from 0, ADC-frame-tick timestamps, RF_STATE on every datagram |
+| overrun | guest ring overruns report NEDP DISCONTINUITY; kernel-side DMA overruns are a documented non-claim, caught host-side by content checks |
+
+Like everything here the runtime is `qemu-development` and `flashable: false`;
+end-to-end acceptance under the P210 QEMU machine lives in the twin repo
+(`scripts/run_p210_iq_firmware.sh`).
+
 ## Ownership boundary
 
 Firmware owns guest firmware source, firmware inputs/locks, extraction and ABI

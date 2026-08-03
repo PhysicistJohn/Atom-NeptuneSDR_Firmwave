@@ -25,6 +25,7 @@ from neptunesdr_firmware.manifest import finish_runtime_manifest  # noqa: E402
 from neptunesdr_firmware.runtime_rootfs import (  # noqa: E402
     build_iiod_probe_rootfs,
     build_qemu_fft_runtime_rootfs,
+    build_qemu_iq_runtime_rootfs,
     build_qemu_tcp_probe_rootfs,
     build_qemu_tcp_rootfs,
     prepare_p210_runtime,
@@ -83,6 +84,34 @@ def _parser() -> argparse.ArgumentParser:
             "also create the hardware-test initramfs containing this static "
             "ARM EABI5 FFT streamer; Linux must be launched with mem=384M"
         ),
+    )
+    parser.add_argument(
+        "--iq-streamer",
+        type=Path,
+        help=(
+            "also create the raw-IQ development initramfs containing this "
+            "static ARM EABI5 Neptune Edge v1 (NEDP/UDP) streamer"
+        ),
+    )
+    parser.add_argument(
+        "--iq-format",
+        choices=("s16", "s12p"),
+        help="raw-IQ runtime sample format knob (baked into /etc/neptune-iq.env)",
+    )
+    parser.add_argument(
+        "--iq-samples",
+        type=int,
+        help="raw-IQ runtime samples-per-datagram knob",
+    )
+    parser.add_argument(
+        "--iq-channels",
+        type=int,
+        choices=(1, 2),
+        help="raw-IQ runtime RX-chain count knob",
+    )
+    parser.add_argument(
+        "--iq-dest",
+        help="raw-IQ runtime IP:PORT destination knob",
     )
     parser.add_argument("--json", action="store_true", help="print the full manifest")
     return parser
@@ -221,6 +250,59 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "P210 FPGA bitstream",
                     "physical AD9361 RF signal chain",
                     "USB gadget controller",
+                ],
+            }
+        if args.iq_streamer:
+            iq_env = {}
+            if args.iq_format:
+                iq_env["NEPTUNE_IQ_FORMAT"] = args.iq_format
+            if args.iq_samples:
+                if args.iq_samples <= 0:
+                    raise ValueError("--iq-samples must be positive")
+                iq_env["NEPTUNE_IQ_SAMPLES"] = str(args.iq_samples)
+            if args.iq_channels:
+                iq_env["NEPTUNE_IQ_CHANNELS"] = str(args.iq_channels)
+            if args.iq_dest:
+                iq_env["NEPTUNE_IQ_DEST"] = args.iq_dest
+            path = build_qemu_iq_runtime_rootfs(
+                candidate.artifacts.ramdisk,
+                args.iq_streamer,
+                args.output / "qemu-iq-runtime.cpio.gz",
+                iq_env=iq_env or None,
+            )
+            derived["iq_runtime"] = {
+                "path": str(path.resolve()),
+                "sha256": _sha(path),
+                "iiod_port": 30431,
+                "iq_udp_port": 55000,
+                "iq_default_destination": "10.0.2.2:55000",
+                "formats": ["S16", "S12P"],
+                "default_samples_per_datagram": 1440,
+                "linux_mem_limit": "384M",
+                "streamer_sha256": _sha(args.iq_streamer),
+                "baked_env": iq_env,
+                "purpose": "raw IQ NEDP/UDP development runtime (no PL windows, no flash)",
+            }
+            published.append(
+                ("iq_runtime", path, "QEMU P210 raw-IQ NEDP/UDP development initramfs")
+            )
+            manifest["iq_execution_target"] = {
+                "machine": "xilinx-zynq-a9,p210=on",
+                "cpu_count": 2,
+                "memory_bytes": 512 * 1024 * 1024,
+                "linux_memory_limit": "384M",
+                "gem_phy_address": 0,
+                "functional_devices": [
+                    "AD9361 SPI control",
+                    "CF-AXI ADC and DDS",
+                    "four-entry AXI-DMAC",
+                    "Zynq GEM Ethernet",
+                ],
+                "not_executed": [
+                    "P210 FPGA bitstream",
+                    "physical AD9361 RF signal chain",
+                    "USB gadget controller",
+                    "PL FFT (present but unused by this runtime)",
                 ],
             }
         manifest["derived_test_images"] = derived

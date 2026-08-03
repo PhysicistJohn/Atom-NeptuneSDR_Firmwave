@@ -8,15 +8,18 @@ cd "$ROOT"
 python3 -m compileall -q src scripts tests
 command -v cc >/dev/null
 cc -std=c11 -fsyntax-only -Wall -Wextra -Werror firmware/neptune_fft_streamer.c
+cc -std=c11 -fsyntax-only -Wall -Wextra -Werror firmware/neptune_iq_streamer.c
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 for script in scripts/*.sh; do
   bash -n "$script"
 done
 sh -n scripts/build_guest_fft.sh
+sh -n scripts/build_guest_iq.sh
 
 python3 -m neptunesdr_firmware validate-locks --json >/dev/null
 python3 -m neptunesdr_firmware interface --json >/dev/null
+python3 -m neptunesdr_firmware raw-stream --json >/dev/null
 python3 -m neptunesdr_firmware source-identity --json >/dev/null
 python3 scripts/fetch_firmware.py --help >/dev/null
 python3 scripts/test_firmware.py --help >/dev/null

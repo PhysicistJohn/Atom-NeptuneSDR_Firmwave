@@ -1,0 +1,4 @@
+gpiochip0: GPIOs 906-1023, parent: platform/e000a000.gpio, zynq_gpio:
+ gpio-921 (                    |led0:green          ) out lo 
+ gpio-958 (                    |ulpi resetb         ) out lo 
+ gpio-973 (                    |reset               ) out hi 

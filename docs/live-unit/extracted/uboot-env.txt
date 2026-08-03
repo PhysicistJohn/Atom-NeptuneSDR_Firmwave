@@ -1,0 +1,14 @@
+bootcmd=bootp; setenv bootargs root=/dev/nfs nfsroot=${serverip}:${rootpath} ip=${ipaddr}:${serverip}:${gatewayip}:${netmask}:${hostname}::off; bootm
+bootdelay=5
+baudrate=115200
+hostname=neptune
+ipaddr=192.168.2.1
+ipaddr_host=192.168.2.10
+netmask=255.255.255.0
+ipaddr_eth=10.0.0.250
+netmask_eth=255.255.255.0
+usb_ethernet_mode=rndis
+udc_handle_suspend=0
+ethaddr=02:80:79:2A:11:23
+dfu_alt_info=qspi-fsbl-uboot raw 0x0 0x100000;qspi-uboot-env raw 0x100000 0x20000;qspi-nvmfs raw 0x120000 0xe0000;qspi-linux raw 0x200000 0x1e00000
+persist_test=ok

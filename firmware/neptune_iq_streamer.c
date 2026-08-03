@@ -133,6 +133,7 @@ struct p210iq_shared {
     int iio_fd;
     uint8_t *discard_scratch;
     uint8_t *s12p_payload;
+    uint8_t *s12p_staging;
     int socket_fd;
     struct p210iq_options options;
     uint64_t center_frequency_hz;
@@ -835,33 +836,32 @@ static void pack_s12p_frames(struct p210iq_shared *state, uint64_t ring_offset,
                              uint32_t sample_count, uint8_t *destination)
 {
     const struct p210iq_ring *ring = &state->ring;
+    uint64_t input_bytes = (uint64_t)sample_count * state->frame_size;
+    uint64_t start = ring_offset % ring->capacity;
+    uint64_t first = ring->capacity - start;
+    uint8_t *staging = state->s12p_staging;
     uint8_t *cursor = destination;
-    uint32_t sample;
-    unsigned int channel;
+    uint64_t index;
 
-    for (sample = 0; sample < sample_count; sample++) {
-        for (channel = 0; channel < state->options.channels; channel++) {
-            uint64_t base = (ring_offset +
-                             (uint64_t)sample * state->frame_size +
-                             (uint64_t)channel * S16_BYTES_PER_COMPLEX) %
-                            ring->capacity;
-            uint8_t slot[4];
-            uint32_t word;
+    /* Linearize at most two ring segments once, then pack contiguously. */
+    if (first > input_bytes) {
+        first = input_bytes;
+    }
+    memcpy(staging, ring->data + start, first);
+    if (input_bytes > first) {
+        memcpy(staging + first, ring->data, input_bytes - first);
+    }
+    for (index = 0; index + S16_BYTES_PER_COMPLEX <= input_bytes;
+         index += S16_BYTES_PER_COMPLEX) {
+        uint32_t word =
+            ((uint32_t)get_le16(staging + index) & UINT32_C(0xfff)) |
+            (((uint32_t)get_le16(staging + index + 2) & UINT32_C(0xfff))
+             << 12);
 
-            /* Samples never straddle the ring end: the sender only consumes
-             * whole datagrams and the capture side appends whole reads, but a
-             * frame itself could wrap, so copy byte-wise. */
-            slot[0] = ring->data[base];
-            slot[1] = ring->data[(base + 1) % ring->capacity];
-            slot[2] = ring->data[(base + 2) % ring->capacity];
-            slot[3] = ring->data[(base + 3) % ring->capacity];
-            word = ((uint32_t)get_le16(slot) & UINT32_C(0xfff)) |
-                   (((uint32_t)get_le16(slot + 2) & UINT32_C(0xfff)) << 12);
-            cursor[0] = (uint8_t)word;
-            cursor[1] = (uint8_t)(word >> 8);
-            cursor[2] = (uint8_t)(word >> 16);
-            cursor += S12P_BYTES_PER_COMPLEX;
-        }
+        cursor[0] = (uint8_t)word;
+        cursor[1] = (uint8_t)(word >> 8);
+        cursor[2] = (uint8_t)(word >> 16);
+        cursor += S12P_BYTES_PER_COMPLEX;
     }
 }
 
@@ -1247,9 +1247,10 @@ static void allocate_runtime(void)
                         S16_BYTES_PER_COMPLEX;
     shared.discard_scratch = aligned_alloc(64, P210IQ_DISCARD_BYTES);
     shared.s12p_payload = aligned_alloc(64, P210IQ_S12P_BUFFER_BYTES);
+    shared.s12p_staging = aligned_alloc(64, P210IQ_S12P_BUFFER_BYTES);
     shared.header_buffer = malloc(P210IQ_HEADER_MAX_BYTES);
     if (!shared.discard_scratch || !shared.s12p_payload ||
-        !shared.header_buffer) {
+        !shared.s12p_staging || !shared.header_buffer) {
         fail("runtime allocation");
     }
     shared.channel_mask = shared.options.channels == 2 ?

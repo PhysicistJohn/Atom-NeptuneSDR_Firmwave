@@ -199,6 +199,8 @@ class RawStreamSpecTests(unittest.TestCase):
             "/sbin/route add default gw 10.0.2.2",
             "/usr/sbin/iiod -D -p 30431 &",
             "if [ -f /etc/neptune-iq.env ]; then",
+            # sourced knobs must be exported or the exec drops them
+            "set -a",
             ". /etc/neptune-iq.env",
             "NEPTUNE_RUNTIME iq-streamer-exec=55000",
         ):

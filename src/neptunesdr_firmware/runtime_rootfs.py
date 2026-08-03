@@ -1169,7 +1169,9 @@ echo 'NEPTUNE_RUNTIME network=10.0.2.15'
 echo 'NEPTUNE_RUNTIME tcp-iiod-start=30431'
 /usr/sbin/iiod -D -p 30431 &
 if [ -f /etc/neptune-iq.env ]; then
+    set -a
     . /etc/neptune-iq.env
+    set +a
 fi
 echo 'NEPTUNE_RUNTIME iq-streamer-exec=55000'
 exec /usr/bin/neptune-iq-streamer

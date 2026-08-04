@@ -436,6 +436,22 @@ static int disc_queue_pop(struct p210iq_disc_queue *queue,
     return 1;
 }
 
+/* Reads the oldest event without consuming it.  The sender must see every
+ * event before sending the frames at its boundary, so events are peeked
+ * before each datagram and only popped once applied. */
+static int disc_queue_peek(const struct p210iq_disc_queue *queue,
+                           struct p210iq_disc_event *event)
+{
+    uint64_t head = __atomic_load_n(&queue->head, __ATOMIC_RELAXED);
+    uint64_t tail = __atomic_load_n(&queue->tail, __ATOMIC_ACQUIRE);
+
+    if (head >= tail) {
+        return 0;
+    }
+    *event = queue->slots[head % P210IQ_EVENT_SLOTS];
+    return 1;
+}
+
 static void publish_discard_event(void)
 {
     struct p210iq_disc_event event;
@@ -456,7 +472,14 @@ static void publish_discard_event(void)
     if (event.lost_samples > UINT32_MAX) {
         event.lost_samples = UINT32_MAX;
     }
-    event.apply_at_frames = shared.disc_event_first_bad + event.lost_samples;
+    /* apply_at is expressed in ring consumption units: the first post-gap
+     * frame is appended at the current tail, so it will be the frame at
+     * which the sender's delivered count reaches tail-in-frames.  (The
+     * absolute stream index differs by the frames discarded so far; that
+     * domain is carried separately for last_good_timestamp.) */
+    event.apply_at_frames =
+        __atomic_load_n(&shared.ring.tail, __ATOMIC_RELAXED) /
+        shared.frame_size;
     event.last_good_timestamp = shared.disc_event_first_bad ?
         shared.disc_event_first_bad - 1 : 0;
     if (disc_queue_push(&shared.events, &event) != 0) {
@@ -903,7 +926,6 @@ static void *sender_thread(void *argument)
     uint64_t frames_sent = 0;
     uint64_t bytes_sent = 0;
     struct p210iq_disc_event pending_event;
-    int have_pending = 0;
     int attach_disc = 0;
 
     pin_thread("sender", 1);
@@ -911,52 +933,44 @@ static void *sender_thread(void *argument)
     for (;;) {
         uint64_t available_frames;
         uint32_t send_samples;
+        struct p210iq_disc_event peeked;
+        int have_peeked;
 
-        if (!have_pending) {
-            struct p210iq_disc_event event;
-
-            if (disc_queue_pop(&state->events, &event)) {
-                pending_event = event;
-                have_pending = 1;
-            }
+        /* Events are peeked, not popped, until their boundary frame is
+         * reached: the sender must never consume a frame at or past an
+         * unapplied event, or the gap would land mid-datagram unreported.
+         * Peeking before every send makes that impossible by construction. */
+        have_peeked = disc_queue_peek(&state->events, &peeked);
+        while (have_peeked && delivered >= peeked.apply_at_frames) {
+            disc_queue_pop(&state->events, &peeked);
+            pending_event = peeked;
+            cursor += pending_event.lost_samples;
+            discontinuity_revision++;
+            attach_disc = 1;
+            have_peeked = disc_queue_peek(&state->events, &peeked);
         }
 
         available_frames = ring_used(&state->ring) / state->frame_size;
 
-        /* A discontinuity's timestamp jump is deferred until every pre-gap
-         * frame still buffered in the ring has been sent, so the DISCONTINUITY
-         * extension always rides the first genuinely post-gap datagram. */
-        if (have_pending && delivered < pending_event.apply_at_frames) {
-            uint64_t to_boundary = pending_event.apply_at_frames - delivered;
+        /* While an unapplied event is queued, stop the datagram at the
+         * boundary so the DISCONTINUITY extension rides the first genuinely
+         * post-gap datagram. */
+        if (have_peeked) {
+            uint64_t to_boundary = peeked.apply_at_frames - delivered;
 
             send_samples = to_boundary < datagram_samples ?
                 (uint32_t)to_boundary : datagram_samples;
-            if (available_frames < send_samples) {
-                struct timespec interval = {
-                    .tv_sec = 0,
-                    .tv_nsec = P210IQ_IDLE_SLEEP_NS,
-                };
-
-                nanosleep(&interval, NULL);
-                continue;
-            }
         } else {
-            if (have_pending) {
-                cursor += pending_event.lost_samples;
-                discontinuity_revision++;
-                attach_disc = 1;
-                have_pending = 0;
-            }
             send_samples = datagram_samples;
-            if (available_frames < send_samples) {
-                struct timespec interval = {
-                    .tv_sec = 0,
-                    .tv_nsec = P210IQ_IDLE_SLEEP_NS,
-                };
+        }
+        if (available_frames < send_samples) {
+            struct timespec interval = {
+                .tv_sec = 0,
+                .tv_nsec = P210IQ_IDLE_SLEEP_NS,
+            };
 
-                nanosleep(&interval, NULL);
-                continue;
-            }
+            nanosleep(&interval, NULL);
+            continue;
         }
 
         {

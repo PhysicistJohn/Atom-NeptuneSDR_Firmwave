@@ -113,6 +113,16 @@ def _parser() -> argparse.ArgumentParser:
         "--iq-dest",
         help="raw-IQ runtime IP:PORT destination knob",
     )
+    parser.add_argument(
+        "--iq-payload-crc",
+        action="store_true",
+        help="raw-IQ runtime knob: attach PAYLOAD_CRC extensions to every datagram",
+    )
+    parser.add_argument(
+        "--iq-ring-bytes",
+        type=int,
+        help="raw-IQ runtime knob: SPSC ring size in bytes (stress testing)",
+    )
     parser.add_argument("--json", action="store_true", help="print the full manifest")
     return parser
 
@@ -264,6 +274,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 iq_env["NEPTUNE_IQ_CHANNELS"] = str(args.iq_channels)
             if args.iq_dest:
                 iq_env["NEPTUNE_IQ_DEST"] = args.iq_dest
+            if args.iq_payload_crc:
+                iq_env["NEPTUNE_IQ_PAYLOAD_CRC"] = "1"
+            if args.iq_ring_bytes:
+                if args.iq_ring_bytes <= 0:
+                    raise ValueError("--iq-ring-bytes must be positive")
+                iq_env["NEPTUNE_IQ_RING_BYTES"] = str(args.iq_ring_bytes)
             path = build_qemu_iq_runtime_rootfs(
                 candidate.artifacts.ramdisk,
                 args.iq_streamer,

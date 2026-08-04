@@ -451,6 +451,11 @@ static void publish_discard_event(void)
         return;
     }
     event.lost_samples = shared.disc_event_lost + shared.disc_overflow_lost;
+    /* The wire field is 32 bits; clamp so the cursor advance and the
+     * reported lost_input_samples can never disagree. */
+    if (event.lost_samples > UINT32_MAX) {
+        event.lost_samples = UINT32_MAX;
+    }
     event.apply_at_frames = shared.disc_event_first_bad + event.lost_samples;
     event.last_good_timestamp = shared.disc_event_first_bad ?
         shared.disc_event_first_bad - 1 : 0;

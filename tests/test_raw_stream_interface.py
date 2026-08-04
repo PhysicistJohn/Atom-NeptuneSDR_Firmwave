@@ -197,7 +197,7 @@ class RawStreamSpecTests(unittest.TestCase):
             "/bin/mount -t sysfs sysfs /sys",
             "/sbin/ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up",
             "/sbin/route add default gw 10.0.2.2",
-            "/usr/sbin/iiod -D -p 30431 &",
+            "/usr/sbin/iiod -D -p 30431",
             "if [ -f /etc/neptune-iq.env ]; then",
             # sourced knobs must be exported or the exec drops them
             "set -a",

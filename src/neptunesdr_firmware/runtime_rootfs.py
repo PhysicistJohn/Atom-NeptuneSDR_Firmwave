@@ -1167,7 +1167,7 @@ echo -n 'NEPTUNE_RUNTIME cpu-online='
 /bin/cat /sys/devices/system/cpu/online
 echo 'NEPTUNE_RUNTIME network=10.0.2.15'
 echo 'NEPTUNE_RUNTIME tcp-iiod-start=30431'
-/usr/sbin/iiod -D -p 30431 &
+/usr/sbin/iiod -D -p 30431 >/dev/null 2>&1 &
 if [ -f /etc/neptune-iq.env ]; then
     set -a
     . /etc/neptune-iq.env

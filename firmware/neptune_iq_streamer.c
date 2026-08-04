@@ -15,6 +15,11 @@
  * ring overruns are reported honestly through the NEDP DISCONTINUITY
  * extension and discontinuity revision counter.
  *
+ * Known limit: the wire's lost_input_samples field is 32 bits, so a single
+ * discard episode longer than 2^32 frames (about 70 s of continuous
+ * full-rate loss with no datagrams escaping) saturates the count; the
+ * unreportable excess shifts the timestamp domain by the same amount.
+ *
  * The program is intentionally self-contained so Zig can produce a static
  * ARM EABI executable for the released Pluto userspace.
  *

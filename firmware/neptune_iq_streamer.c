@@ -1086,6 +1086,34 @@ static void *sender_thread(void *argument)
     }
 }
 
+/* Stream only once the NIC has a carrier: datagrams sent into a down link
+ * are dropped by the driver below the guest's visibility, which would burn
+ * the opening seconds of the stream for nothing.  Proceeds after the deadline
+ * regardless — a link that never comes up is a diagnostic, not a hang. */
+static void wait_for_carrier(void)
+{
+    uint64_t deadline = monotonic_nanoseconds() + UINT64_C(15000000000);
+
+    for (;;) {
+        char value[8];
+
+        if (read_name("/sys/class/net/eth0/carrier", value, sizeof(value)) == 0 &&
+            !strcmp(value, "1")) {
+            fprintf(stderr, "NEPTUNE_IQ carrier=up\n");
+            return;
+        }
+        if (monotonic_nanoseconds() >= deadline) {
+            fprintf(stderr, "NEPTUNE_IQ carrier=timeout streaming-anyway\n");
+            return;
+        }
+        {
+            struct timespec interval = { .tv_sec = 0, .tv_nsec = 50000000 };
+
+            nanosleep(&interval, NULL);
+        }
+    }
+}
+
 static int create_udp_socket(void)
 {
     int socket_fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -1305,6 +1333,7 @@ int main(int argc, char **argv)
         fail(adc_device);
     }
     shared.socket_fd = create_udp_socket();
+    wait_for_carrier();
 
     {
         char destination_text[64];

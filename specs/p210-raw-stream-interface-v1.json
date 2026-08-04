@@ -154,7 +154,7 @@
     },
     "default_samples_per_datagram": 160,
     "default_ring_bytes": 16777216,
-    "progress_log_interval_datagrams": 1024
+    "progress_log_interval_datagrams": 128
   },
   "guest_program": {
     "source": "firmware/neptune_iq_streamer.c",
